@@ -131,7 +131,7 @@
       .filter(Boolean);
   }
 
-  const WEAK_START = /^(and|but|so|or|also|then|this|that|these|those|it|its|it['’]s|they|their|them|he|she|his|her|which|because|however|still|yet|here|there|such|plus|otherwise|instead|meanwhile|again|even so|if so|if that|in that case|that['’]s|this['’]s|not|in exchange|in return|as a result|for example|for instance|in fact|on top of that|after that|because of this|that way|by contrast|in contrast|likewise|similarly|now)\b/i;
+  const WEAK_START = /^(and|but|so|or|also|then|this|that|these|those|it|its|it['’]s|they|their|them|he|she|his|her|which|because|however|still|yet|here|there|such|plus|otherwise|instead|meanwhile|again|even so|if so|if that|in that case|that['’]s|this['’]s|not|in exchange|in return|as a result|for example|for instance|in fact|on top of that|after that|because of this|that way|by contrast|in contrast|likewise|similarly|now|later|suddenly|eventually|finally|afterward|afterwards|from there|at that point|by then|until then|since then|at first|at the time|back then|which is why|that is why|this is why|in other words|either way|otherwise|anyway)\b/i;
   const CONTEXT_REF = /\b(?:the (?:opposite|former|latter|above|below|reverse|same thing)|as (?:mentioned|noted|i said|we said|discussed)|mentioned (?:above|earlier)|see (?:above|below)|(?:this|these|those) (?!week|weekend|year|month|day|days|morning|evening|time|season|summer|winter|spring|fall|quarter|decade|century)(?:\w+)|that (?:question|idea|point|reason|window|limit|number|rule|one|problem|fact|example|scarcity|habit|step|moment|process|list|key|phrase|word|answer|approach|way|experiment|story|part|concept|lesson|distinction|difference|database|outcome|thing|idea))\b/i;
   const CTA_RX = /\b(subscribe|sign up|signup|join (?:me|us|our|the (?:list|newsletter|community))|follow (?:me|us|along|for)|download (?:the|my|our|it)|read more|learn more|visit (?:my|our|the (?:site|link|page))|register|grab (?:your|the|a copy)|dm me|message me|link in bio|share (?:this|it)|comment below|book a|check out|get started|start here)\b/i;
   const CTA_NEGATED = /\b(?:never|don['’]?t|do not|not|no one should)\b[^.!?]{0,20}\b(?:share|post|join|follow|download|visit|send|subscribe)\b/i;
@@ -216,13 +216,36 @@
     return issues;
   }
 
+  // ---------- does a sentence stand on its own? (v0.4.1) ----------
+  // A lifted line must be a complete thought: it needs a verb, and it can't lean on a line we don't show.
+  const FINITE_RX = /\b(?:is|are|was|were|am|be|been|being|has|have|had|do|does|did|can|cannot|could|will|would|should|may|might|must|shall|need|needs|isn['’]t|aren['’]t|wasn['’]t|weren['’]t|hasn['’]t|haven['’]t|hadn['’]t|don['’]t|doesn['’]t|didn['’]t|can['’]t|couldn['’]t|won['’]t|wouldn['’]t|shouldn['’]t)\b|\b\w+['’](?:s|re|ve|m|ll|d)\b/i;
+  const SUBJECT_VERB_RX = /\b(?:i|you|we|they|he|she|it|people|nobody|everyone|someone|anyone|nothing|everything)\s+(?:just\s+|really\s+|never\s+|always\s+|still\s+|also\s+|often\s+|rarely\s+|usually\s+|simply\s+|actually\s+|probably\s+|even\s+|only\s+|immediately\s+|naturally\s+)*[a-z]{2,}/i;
+  const COMMON_VERB_RX = /\b(?:\w+ed|go|goes|went|make|makes|made|become|becomes|became|matter|matters|mean|means|meant|work|works|see|sees|saw|know|knows|knew|think|thinks|thought|want|wants|feel|feels|felt|start|starts|keep|keeps|kept|get|gets|got|take|takes|took|give|gives|gave|use|uses|let|lets|stay|stays|move|moves|change|changes|look|looks|seem|seems|come|comes|came|run|runs|ran|grow|grows|grew|help|helps|show|shows|tell|tells|told|call|calls|send|sends|sent|hold|holds|held|own|owns|control|controls|record|records|verify|verifies|exist|exists|happen|happens|reward|rewards|punish|punishes|lead|leads|led|build|builds|built|find|finds|found|leave|leaves|left|bring|brings|brought|put|puts|say|says|said|ask|asks|learn|learns|learnt|stop|stops|live|lives|play|plays|turn|turns|win|wins|won|lose|loses|lost|pay|pays|paid|buy|buys|bought|sell|sells|sold|cost|costs|try|tries|wait|waits|believe|believes|remember|remembers|understand|understands|understood|write|writes|wrote|read|reads|teach|teaches|taught|protect|protects|guard|guards|lies|sits|stands|stood|belong|belongs|depend|depends|count|counts|add|adds|cut|cuts|split|splits|print|prints|launch|launches|follow|follows|trust|trusts|fall|falls|fell|rise|rises|rose|create|creates|choose|chooses|chose|love|loves|hate|hates|deserve|deserves|sound|sounds)\b/i;
+  // a noun phrase + participle with no main verb: "A boundary placed within something that has no final boundary."
+  const PARTICIPLE_NP_RX = /^(?:a|an|the|one|some|every|each|this|that|these|those|my|your|our|their|his|her)\s+(?:[\w'’-]+\s+){0,2}?[\w'’-]+(?:ed|en|built|made|known|seen|done|written|held|kept|left|set|put|told|found)\s+(?:within|in|on|by|with|from|to|into|at|for|of|as|inside|outside|across|under|over|between|around|through|without|beyond)\b/i;
+  const NOUN_CLAUSE_LEAD = /^(?:the|a|an)\s+(?:way|moment|time|day|feeling|idea|fact|reason|part|thing|kind|sort|place|point)\s+(?!is\b|was\b|are\b|were\b|of\b|to\b)/i;
+  const DANGLING_REF_RX = /\b(?:either|too|as well)\s*[.!?]["'”’)]*$|\banother (?:example|reason|way|one|time|layer|thing)\b|\bthe (?:other|next|third|second|first) (?:one|layer|part|step|half)\b|\b(?:same|similar) (?:thing|way|idea|question)\b(?! as\b)|^(?:is|was|does|did|do|can|could|would|will|should|has|have) (?:it|this|that|they|these|those|he|she)\b|^the (?:first|second|third|last|other|two|three) (?:(?:two|three|\w+) )?(?:sides?|layers?|options?|parts?|steps?|ones?|halves)\b|^the (?:second|third|fourth|other|next|latter|former)\b(?! (?:time|day|week|year)\b)|^think of (?:it|this|that|them)\b|\b(?:farther|further|closer|higher|lower) (?:away|back|in|out|up|down)\s*[.!?]["'”’)]*$|\b(?:stuck|from|over|back|out|in) there\b(?! (?:is|are|was|were)\b)|\b(?:again|anymore|any more)\s*[.!?]["'”’)]*$|\bthe (?:other|next|third|second|first|last) (?:option|choice|way|possibility|time)\b|^(?:the (?:name|word|rest|result|latter|former))\b|\b(?:thought|knew|know|believed|realized|realised|figured|assumed|guessed|see|saw)\s+(?:that|this|it)\s+(?:was|is|were|would)\b/i;
+  function mainClause(t) { return collapse(t).split(/\s(?:that|which|who|whom|whose|where|when|because|if|while|until|unless|so that)\s/i)[0]; }
+  // true when a sentence is not a complete thought on its own (a fragment) — keeps the author's exact words, just won't lift it alone
+  function isFragment(t) {
+    const s = collapse(t).replace(/^["“‘(]+/, '');
+    if (!/[A-Za-z]/.test(s)) return true;
+    if (/^[a-z][a-z]/.test(s)) return true;                 // starts mid-sentence ("governments can’t…" after a line break)
+    if (s.endsWith('?')) return false;                       // questions are judged by sourceQuestion()
+    if (PARTICIPLE_NP_RX.test(s) && !FINITE_RX.test(mainClause(s).replace(PARTICIPLE_NP_RX, ''))) return true;
+    if (NOUN_CLAUSE_LEAD.test(s) && !/\b(?:is|are|was|were|matters|means|makes|made)\b/i.test(s.split(/,/)[0].split(' ').slice(3).join(' ').replace(/\b(?:can|could|will|would|may|might)\s+\w+/gi, ''))) return true;
+    if (FINITE_RX.test(s) || SUBJECT_VERB_RX.test(s) || COMMON_VERB_RX.test(s) || INVITE_RX.test(s) || /^(?:never|always|don['’]t|do not|be|stop|keep|use|start|try|ask|write|guard|protect|remember|learn|think)\b/i.test(s)) return false;
+    return true;                                             // no verb at all: "Rhythm inside rhythm." / "Two sides."
+  }
+
   function needsContext(t, samePara) {
     let s = collapse(t);
     const lead = s.match(/^([^:]{1,40}):\s+(.+)$/);           // "It's this: Your generation…" points forward, not back
     if (lead && wordCount(lead[1]) <= 6 && /^(?:it['’]s|this is|that['’]s|here['’]s|the (?:basic |real |big )?(?:idea|question|answer|point|lesson) (?:is|was))/i.test(lead[1])) s = lead[2];
     if (WEAK_START.test(s)) return true;
+    if (isFragment(s) || DANGLING_REF_RX.test(s)) return true;
     if (CONTEXT_REF.test(s) && !/^(?:in|at|by|on|for) (?:this|these) /i.test(s)) return true;
-    if (/\b(?:it|that|this|them|those|these)\s*[.!?]["'”’)]*$/i.test(s) && wordCount(s) < 12) return true; // "Copy it." / "Don't teach her that."
+    if (/\b(?:it|that|this|them|those|these)\s*[.!?]["'”’)]*$/i.test(s) && wordCount(s) < 16) return true; // "Copy it." / "Don't teach her that."
     if (samePara && wordCount(s) < 5) return true; // short punchline ("Guard that window.")
     return false;
   }
@@ -438,7 +461,9 @@
       const crossPara = samePara && prev.para !== s.para;
       // contrast pairs: "You don't need thousands of dollars." ⏎ "You can start learning with $5."
       const contrast = samePara && /\b(?:don['’]t|doesn['’]t|isn['’]t|can['’]t|not|never|no)\b/i.test(prev.text) && /^(?:you|it|we|they) (?:can|could)\b|^instead\b/i.test(s.text) && wordCount(s.text) <= 12;
-      s.needsContext = contrast || needsContext(s.text, samePara && !crossPara) || (samePara && doc.rewrites.some(r => r.to === s.text));
+      // a question in a run of questions ("What would the sky look like from there? … What would Earth look like?") rides on the run's set-up
+      const questionRun = !!(prev && prev.para === s.para && /\?["”’)]*$/.test(prev.text) && /\?["”’)]*$/.test(s.text) && prev.needsContext);
+      s.needsContext = questionRun || contrast || needsContext(s.text, samePara && !crossPara) || (samePara && doc.rewrites.some(r => r.to === s.text));
       s.samePara = samePara;
       s.claim = claimType(s.text);
       s.question = /\?["'”’)]*$/.test(s.text);
@@ -506,7 +531,7 @@
       if (item.cta) score *= 0.4;                      // CTAs belong in the CTA card
       if (item.claim === 'speculation') score *= 0.8;  // facts first; predictions stay hedged
       // sweeping absolutes ("nobody owns or controls") rank below the article's more precise framings
-      if (!item.list && /\b(?:nobody|no one|everyone|always|completely|entirely|impossible)\b/i.test(item.text) && !/\b(?:share|network|company|government|bank|headquarters)\b/i.test(item.text.replace(/nobody owns or controls/i, ''))) score *= 0.6;
+      if (!item.list && /\b(?:nobody|no one|everyone|always|completely|entirely|impossible)\b/i.test(item.text) && !/\b(?:share|network|company|government|bank|headquarters)\b/i.test(item.text.replace(/nobody owns or controls/i, ''))) { score *= 0.6; item.absolute = true; }
       if (item.bad) score = 0;
       item.score = score;
     });
@@ -529,11 +554,13 @@
     doc.sentences.forEach(s => {
       // a run of lines that lean on each other ("Then I rotate it. Then I change perspective. …") stays whole,
       // up to 6 sentences — never drop a middle step (that would change the author's meaning)
+      const capped = !!cur && cur.sents.length >= 6 && s.samePara && s.needsContext && !s.list && !cur.list;
       const startNew = !cur || s.list || !s.samePara || !s.needsContext || cur.sents.length >= 6 || cur.list;
       if (startNew) {
+        if (capped) cur.capped = true;   // a long run was cut here: don't let the first half end on a fragment
         close();
         cur = { sents: [], broken: false, orphan: false, list: s.list };
-        if (s.needsContext && !s.list) cur.orphan = true; // leans on something we can't show with it
+        if (s.needsContext && (!s.list || isFragment(s.text))) cur.orphan = true; // leans on something we can't show with it / not a complete thought
       }
       if (cur.broken) return;            // its anchor was rejected: drop it too
       if (s.bad) { cur.broken = true; return; }
@@ -541,6 +568,13 @@
     });
     close();
     units.forEach(u => {
+      // a run cut at the length cap must still end on a complete thought ("…examine the frame itself." not "…Inside.")
+      if (u.capped) while (u.sents.length > 1 && isFragment(u.sents[u.sents.length - 1].text)) u.sents.pop();
+      // a lone sweeping claim the article qualifies right after ("…nobody owns or controls." → "Not Apple. Not a bank.") isn't lifted alone
+      if (u.sents.length === 1 && u.sents[0].absolute) {
+        const nx = doc.sentences[doc.sentences.indexOf(u.sents[0]) + 1];
+        if (nx && WEAK_START.test(nx.text)) u.orphan = true;
+      }
       // don't stop on a set-up line ("The important concept isn't the engineering.") whose answer comes later
       while (u.sents.length > 1 && doc.setupKeys && doc.setupKeys.has(keyOf(u.sents[u.sents.length - 1].text))) u.sents.pop();
       if (u.sents.length === 1 && doc.setupKeys && doc.setupKeys.has(keyOf(u.sents[0].text))) u.orphan = true;

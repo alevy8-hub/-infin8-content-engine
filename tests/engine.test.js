@@ -344,4 +344,57 @@ test('brand names keep their exact spelling (and links/handles are untouched)', 
   assert.strictEqual(E.parse('Title Here\n\nI built INFIN8 for creators who want more time.').sentences[0].text, 'I built iNFiN8 for creators who want more time.');
 });
 
+// ---------- v0.4.1: every lifted excerpt is a complete thought that stands alone ----------
+const STANDALONE_OPENER = /^(?:later|then|that|this|it|its|it['’]s|suddenly|because|and|but|so|they|these|those|which|eventually|finally)\b/i;
+function cardLines(out) {
+  return out.split(/\n+/).map(l => l.trim()).filter(l => l && !/^(?:#|≈|SLIDE|HOOK|CLOSE|SCRIPT|ON-SCREEN|Key points|Read |Full article|Link:|Save this)/.test(l));
+}
+function sourceSentences(text) { return E.parse(text).sentences.map(s => s.text); }
+function checkStandalone(name, text, r) {
+  const src = sourceSentences(text);
+  const title = E.parse(text).title;
+  kinds.forEach(k => {
+    const lines = cardLines(r.outputs[k]).filter(l => l !== title);
+    lines.forEach((l, i) => {
+      const line = l.replace(/^[→•]\s*/, '');
+      const first = E.splitSentences(line)[0] || line;
+      // starts mid-sentence (lower-case) → never ok
+      assert.ok(!/^[a-z][a-z]/.test(first), `${name}/${k}: starts mid-sentence: ${first}`);
+      if (!STANDALONE_OPENER.test(first)) return;
+      // a context-dependent opener is only ok when the line right before it in the card is the sentence right before it in the article
+      const prevLine = (lines[i - 1] || '').replace(/^[→•]\s*/, '');
+      const prevSents = E.splitSentences(prevLine);
+      const prevLast = prevSents[prevSents.length - 1];
+      const at = src.indexOf(first);
+      assert.ok(at > 0 && src[at - 1] === prevLast, `${name}/${k}: lifted without the line it leans on: ${first}`);
+    });
+  });
+}
+test('standalone excerpts: no card line starts mid-thought (Bitcoin ORIGINAL + I Think in Layers + stand-in)', () => {
+  checkStandalone('bitcoin', ORIG, orig);
+  checkStandalone('layers', LAYERS, E.generateAll(LAYERS, { link: 'https://x.com/DJAlevy8/status/2099169978909884498' }));
+  checkStandalone('standin', ADOL, adol);
+});
+test('I Think in Layers: the two reported excerpts are never lifted alone', () => {
+  const r = E.generateAll(LAYERS, { link: 'https://x.com/DJAlevy8/status/2099169978909884498' });
+  const all = kinds.map(k => r.outputs[k]).join('\n');
+  // the verbless fragment never appears as its own line/bullet
+  assert.ok(!/^(?:[•→]\s*)?A boundary placed within something that has no final boundary\./m.test(all));
+  // "Later, when I learned…" only ever appears right after the sentence it continues
+  kinds.forEach(k => {
+    const o = r.outputs[k];
+    if (!o.includes('Later, when I learned the story of Jesus')) return;
+    assert.ok(o.includes('my mind naturally wanted to understand the rest of the relationship. Later, when I learned'), k);
+  });
+  assert.ok(!/^(?:[•→]\s*)?Later, when I learned/m.test(all));
+});
+test('fragments and context-dependent lines alone → flagged, not forced', () => {
+  const thin = 'Layers\n\nA boundary placed within something that has no final boundary.\n\nLater, when I learned the story, it fit.\n\nRhythm inside rhythm.';
+  const r = E.generateAll(thin);
+  kinds.filter(k => k !== 'cta').forEach(k => {
+    assert.ok(!/A boundary placed within|Later, when I learned|Rhythm inside rhythm/.test(r.outputs[k]), `${k}: ${r.outputs[k]}`);
+    assert.ok(!r.checks[k].ok, `${k} should be NEEDS REVIEW`);
+  });
+});
+
 console.log(`engine tests passed (${passed})`);
