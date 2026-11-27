@@ -297,3 +297,130 @@ footer small{
   .tool-btn{flex:1;padding:12px 8px}
   .metric small{margin-left:0}
 }
+
+/* ---------- v0.4: original link field, card angle, share sheet (ported from the iNFiN8 Puzzle share panel; same black & gold) ---------- */
+.link-row{
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:8px 12px;
+  margin:6px 0 12px;
+  padding-top:12px;
+  border-top:1px solid var(--line);
+}
+.link-row .link-label{margin:0;flex:0 0 auto}
+.link-row .link-label span{letter-spacing:.04em;font-weight:500;text-transform:none}
+#sourceLink{
+  flex:1 1 240px;
+  min-width:0;
+  border:1px solid #292929;
+  background:#0b0b0b;
+  color:var(--text);
+  border-radius:999px;
+  padding:10px 14px;
+  font:inherit;
+  font-size:14px;
+  outline:none;
+}
+#sourceLink:focus{border-color:var(--gold-soft)}
+#sourceLink.invalid{border-color:#7a5a14}
+#sourceLink::placeholder{color:#5e5e5a}
+.link-error{flex-basis:100%;color:#e0a43a;font-size:12px}
+.link-error.hidden{display:none}
+.asset-angle{
+  margin:8px 0 0;
+  color:var(--gold-soft);
+  font-size:10.5px;
+  letter-spacing:.06em;
+  line-height:1.45;
+}
+.asset-angle:empty{display:none}
+
+.in8-share-overlay{
+  position:fixed;
+  inset:0;
+  z-index:40;
+  display:flex;
+  align-items:flex-end;
+  justify-content:center;
+  padding:1rem;
+  background:rgba(0,0,0,.72);
+}
+.in8-share-overlay.hidden{display:none}
+.in8-share-panel{
+  width:100%;
+  max-width:420px;
+  max-height:min(92dvh,760px);
+  overflow:auto;
+  padding:.95rem 1rem 1.05rem;
+  border-radius:18px 18px 14px 14px;
+  border:1px solid rgba(215,170,43,.45);
+  background:radial-gradient(ellipse 80% 40% at 50% 0%,rgba(215,170,43,.12),transparent 55%),#0b0b0b;
+  box-shadow:0 18px 40px rgba(0,0,0,.55);
+  color:var(--text);
+}
+.in8-share-head{display:flex;align-items:center;justify-content:space-between;gap:.75rem;margin-bottom:.55rem}
+.in8-share-title{margin:0;font-size:.8rem;font-weight:800;letter-spacing:.2em;text-transform:uppercase;color:var(--gold)}
+.in8-share-close{appearance:none;background:none;border:none;color:rgba(245,245,245,.7);font-size:1.35rem;line-height:1;min-width:44px;min-height:44px;cursor:pointer}
+.in8-share-warn{margin:0 0 .6rem;padding:.55rem .7rem;border:1px solid #7a5a14;border-radius:10px;color:#e0a43a;font-size:.75rem;line-height:1.4}
+.in8-share-warn.hidden{display:none}
+.in8-share-preview{
+  margin:0 0 .75rem;
+  padding:.7rem .8rem;
+  max-height:180px;
+  overflow:auto;
+  border-radius:12px;
+  border:1px solid rgba(215,170,43,.28);
+  background:rgba(215,170,43,.06);
+  font-size:.82rem;
+  line-height:1.45;
+  white-space:pre-wrap;
+  overflow-wrap:break-word;
+  word-break:break-word;
+}
+.in8-share-actions{display:grid;grid-template-columns:1fr 1fr;gap:.45rem}
+.in8-share-native,.in8-share-copy{grid-column:1 / -1}
+.in8-share-native,.in8-share-copy,.in8-share-net{
+  appearance:none;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  min-height:44px;
+  padding:.65rem .75rem;
+  border-radius:999px;
+  border:1.5px solid var(--gold);
+  background:transparent;
+  color:#f5f5f5;
+  font:inherit;
+  font-size:.72rem;
+  font-weight:700;
+  letter-spacing:.1em;
+  text-transform:uppercase;
+  text-decoration:none;
+  box-sizing:border-box;
+  cursor:pointer;
+}
+.in8-share-native{background:var(--gold);color:#050505}
+.in8-share-copy:hover,.in8-share-net:hover{background:rgba(215,170,43,.16)}
+.in8-share-native:hover{background:#e0c05a}
+.in8-share-net:disabled,.in8-share-copy:disabled{opacity:.4;cursor:not-allowed;border-color:#5a4a1a}
+.in8-share-close:focus-visible,.in8-share-native:focus-visible,.in8-share-copy:focus-visible,.in8-share-net:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+.in8-share-status{min-height:1em;margin:.7rem 0 0;font-size:.75rem;color:var(--gold);text-align:center}
+.in8-share-status:empty{display:none}
+.in8-share-hint{margin:.7rem 0 0;padding:0;list-style:none;font-size:.7rem;line-height:1.45;color:rgba(245,245,245,.55);text-align:center}
+.in8-share-hint li+li{margin-top:.25rem}
+.in8-share-manual{
+  margin:.7rem 0 0;
+  width:100%;
+  min-height:90px;
+  box-sizing:border-box;
+  padding:.65rem .7rem;
+  border-radius:10px;
+  border:1px solid rgba(215,170,43,.4);
+  background:#050505;
+  color:#f5f5f5;
+  font-size:.75rem;
+}
+.in8-share-manual.hidden{display:none}
+.in8-share-note{margin:.8rem 0 0;font-size:.66rem;color:rgba(245,245,245,.4);text-align:center;line-height:1.4}
+.asset-actions .share-btn{border-color:var(--gold-soft);color:var(--gold)}

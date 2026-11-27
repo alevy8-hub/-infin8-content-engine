@@ -29,6 +29,11 @@
         </div>
       </div>
       <textarea id="source" placeholder="Paste your article, post, transcript, idea, or story…"></textarea>
+      <div class="link-row">
+        <label for="sourceLink" class="link-label">ORIGINAL LINK <span>(optional)</span></label>
+        <input id="sourceLink" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://… — added to the drafts that fit. Never invented." />
+        <span id="linkError" class="link-error hidden" role="alert">That doesn’t look like a link — start it with https://</span>
+      </div>
       <div id="notice" class="notice hidden" role="status" aria-live="polite">
         <span id="noticeText"></span>
         <button id="noticeAction" class="notice-action hidden" type="button"></button>
@@ -75,6 +80,7 @@
         </div>
         <span class="status">READY</span>
       </div>
+      <p class="asset-angle"></p>
       <div class="asset-meta">
         <span class="asset-count muted"></span>
         <span class="asset-review hidden"></span>
@@ -84,11 +90,29 @@
         <button class="secondary copy-btn">COPY</button>
         <button class="secondary edit-btn">EDIT</button>
         <button class="secondary export-btn">EXPORT</button>
+        <button class="secondary share-btn">SHARE</button>
       </div>
     </article>
   </template>
 
+  <div id="shareSheet" class="in8-share-overlay hidden">
+    <div class="in8-share-panel" role="dialog" aria-modal="true" aria-labelledby="shareTitle">
+      <div class="in8-share-head">
+        <h2 id="shareTitle" class="in8-share-title">Share</h2>
+        <button id="shareClose" type="button" class="in8-share-close" aria-label="Close">×</button>
+      </div>
+      <p id="shareWarn" class="in8-share-warn hidden"></p>
+      <p id="sharePreview" class="in8-share-preview"></p>
+      <div id="shareActions" class="in8-share-actions"></div>
+      <p id="shareStatus" class="in8-share-status" role="status" aria-live="polite"></p>
+      <ul id="shareHints" class="in8-share-hint"></ul>
+      <textarea id="shareManual" class="in8-share-manual hidden" readonly aria-label="Draft text to copy"></textarea>
+      <p class="in8-share-note">Nothing is posted for you. Each button only opens the app’s own composer — you tap Post.</p>
+    </div>
+  </div>
+
   <script src="engine.js"></script>
+  <script src="share.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

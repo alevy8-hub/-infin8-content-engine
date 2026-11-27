@@ -234,6 +234,18 @@
     return 'fact';
   }
 
+  // DJ's brand names keep their exact spelling in every draft (never inside links, handles or file names).
+  const BRAND_FIX = [
+    [/(?<![\w@\/.-])infin8 verse(?![\w\/.-])/gi, 'iNFiN8 VERSE'],
+    [/(?<![\w@\/.-])becoming infin8(?![\w\/.-])/gi, 'Becoming iNFiN8'],
+    [/(?<![\w@\/.-])dj alevy8(?![\w\/.-])/gi, 'DJ ALEVY8'],
+    [/(?<![\w@\/.-])infin8(?![\w\/.-])/gi, 'iNFiN8'],
+    [/(?<![\w@\/.-])resin8(?![\w\/.-])/gi, 'RESiN8'],
+    [/(?<![\w@\/.-])musix(?![\w\/.-])/gi, 'MUSiX'],
+    [/(?<![\w@\/.-])inminit(?![\w\/.-])/gi, 'iNMiNiT']
+  ];
+  function fixBrands(s) { return BRAND_FIX.reduce((acc, [rx, to]) => acc.replace(rx, to), String(s || '')); }
+
   // "NEVER SHARE YOUR SEED PHRASE." -> "Never share your seed phrase." (keeps known proper nouns/acronyms)
   function calmCase(s, casing) {
     const words = s.split(/(\s+)/);
@@ -323,7 +335,7 @@
     let firstIdx = lines.findIndex(Boolean);
     const restHasContent = lines.slice(firstIdx + 1).some(Boolean);
     if (firstIdx > -1 && restHasContent && looksLikeHeading(lines[firstIdx], lines[firstIdx + 1])) {
-      doc.title = stripHeadingMarks(lines[firstIdx]);
+      doc.title = fixBrands(stripHeadingMarks(lines[firstIdx]));
       lines = lines.slice(firstIdx + 1);
     }
 
@@ -415,6 +427,7 @@
     doc.sentences.forEach(x => { paraSize[x.para] = (paraSize[x.para] || 0) + 1; });
     doc.sentences.forEach((s, idx) => {
       if (upperRatio(s.text) > 0.6 || /\b[A-Z]{3,}\b/.test(s.text.split(' ')[0] || '')) s.text = calmCase(s.text, casing);
+      s.text = fixBrands(s.text);
       const prev = doc.sentences[idx - 1];
       // one-line-paragraph writing ("Most beginners don't…" ⏎⏎ "They use exchanges.") still reads as one thought
       const samePara = !!(prev && !s.list && (prev.para === s.para ||
@@ -514,11 +527,9 @@
     let cur = null;
     const close = () => { if (cur && cur.sents.length) units.push(cur); cur = null; };
     doc.sentences.forEach(s => {
-      if (cur && !cur.list && s.samePara && s.needsContext && cur.sents.length >= 4 && cur.sents.length > 1) {
-        // the thought runs on past 4 sentences: don't leave the unit ending on a line that leans forward
-        cur.sents.pop();
-      }
-      const startNew = !cur || s.list || !s.samePara || !s.needsContext || cur.sents.length >= 4 || cur.list;
+      // a run of lines that lean on each other ("Then I rotate it. Then I change perspective. …") stays whole,
+      // up to 6 sentences — never drop a middle step (that would change the author's meaning)
+      const startNew = !cur || s.list || !s.samePara || !s.needsContext || cur.sents.length >= 6 || cur.list;
       if (startNew) {
         close();
         cur = { sents: [], broken: false, orphan: false, list: s.list };
@@ -566,25 +577,66 @@
     return doc.sections.length > 2 ? doc.sections.length - 1 : -1;
   }
 
+  // line-break damage from pasted text ("…from: 0.02 BTC. to: 500 BTC.") — a period followed by a lowercase word
+  const DANGLING_COLON_RX = /:\s*\S+(?:\s+\S+)?\s*[.!?]$/; // "…change their balance from: 0.02 BTC." (the rest was on the next line)
+  const MANGLED_RX = /(?<!\b(?:e\.g|i\.e|vs|etc|approx|no))[.!?]\s+[a-z]/;
   function usable(doc, used, o) {
     o = o || {};
-    return doc.units.filter(u => !u.orphan && !u.cta && isFree(u, used) &&
+    return doc.units.filter(u => !u.orphan && !u.cta && isFree(u, used) && !MANGLED_RX.test(u.text) &&
       (!o.maxWords || u.words <= o.maxWords) && (!o.maxChars || u.chars <= o.maxChars) &&
       (!o.speakable || speakable(u.text)) && (!o.noQuestion || !u.question) && (!o.facts || !u.spec));
   }
 
-  function hookUnit(doc, used, maxHeadChars) {
-    const intro = introSection(doc);
-    const early = usable(doc, used).filter(u => !u.list && (intro >= 0 ? u.section === intro : u.order < Math.max(6, doc.sentences.length * 0.35)));
-    const fits = early.filter(u => u.sents[0].text.length <= (maxHeadChars || 200) && !u.spec);
-    const qs = fits.filter(u => u.sents[0].question && (intro >= 0 || u.order < Math.max(3, doc.sentences.length * 0.35)));
-    // later cards prefer an opening question earlier cards haven't used, so cards don't all open alike
-    const uses = u => (doc.useCount && doc.useCount[u.id]) || 0;
-    const q = qs.slice().sort((a, b) => uses(a) - uses(b) || a.order - b.order)[0];
-    if (q) return q;
-    const best = fits.slice().sort((a, b) => b.score - a.score)[0];
+  // ---------- editorial angles (v0.4) ----------
+  // Each card has its own purpose, structure and selection rule, and draws from the WHOLE article.
+  // Cards never share an opening line, a main point or a question: once a sentence is used by one
+  // card it is off-limits to the others. If a card can't be built from fresh material it says so
+  // (NEEDS REVIEW) instead of recycling another card.
+  const ANGLES = {
+    x: { name: 'The sharpest line', purpose: 'One complete, punchy idea from anywhere in the article.' },
+    linkedin: { name: 'The lesson', purpose: 'Main point up front, key points from across the article, the author’s conclusion.' },
+    instagram: { name: 'Save-worthy', purpose: 'A short scroll-stopping line and practical points worth saving.' },
+    facebook: { name: 'The story', purpose: 'A personal or narrative moment, told in a paragraph, then a real question.' },
+    reels: { name: 'Spoken explainer', purpose: 'A 3-second hook and beats from the beginning, middle and end, said aloud.' },
+    substack: { name: 'The reflection', purpose: 'The author’s most personal, considered thought and a closing reflection.' },
+    story: { name: 'Step by step', purpose: 'One idea, slide by slide, in the article’s own order.' },
+    cta: { name: 'The invitation', purpose: 'The article’s own call to action or advice, its closing question and the link.' }
+  };
+  const NAMES = { x: 'X', linkedin: 'LinkedIn', instagram: 'Instagram', facebook: 'Facebook', reels: 'TikTok / Reels', substack: 'Substack Note', story: 'Story', cta: 'CTA' };
+  const GENERIC_RX = /^(?:in today['’]s|let['’]s talk about|here['’]s the thing|it['’]s no secret|we all know|everyone knows|in this (?:article|post)|today (?:i|we)['’]?(?:ll| will| want)|welcome)\b/i;
+  const PERSONAL_RX = /\b(?:I|I['’]m|I['’]ve|I['’]d|my|me|myself)\b/;
+  const STORY_RX = /\b(?:when I|I remember|I used to|as a kid|I was|I would|I wondered|imagine|years ago|one day|growing up|my (?:dad|mom|daughter|son|wife|friend|first))\b/i;
+  const INSIGHT_RX = /\b(?:is|are|means|matters|learn(?:ed|ing)?|realiz(?:e|ed|ing)|understand(?:ing)?|the (?:point|lesson|key|difference)|because)\b/i;
+  const REFLECT_RX = /\b(?:I think|I believe|I feel|maybe|perhaps|probably|sometimes|I do not|I don['’]t|I want|learning|vulnerab|honest(?:ly)?)\b/i;
+  const CONTRAST_RX = /\b(?:not|isn['’]t|don['’]t|doesn['’]t|can['’]t|never|instead|but|than|rather|without)\b/i;
+  const IMPERATIVE_RX = /^(?:never|always|don['’]t|do not|start|learn|ask|keep|use|try|remember|write|stop|check|protect|talk|read|think|choose|treat|guard|give|listen|be)\b/i;
+  const MIN_CONTENT = { x: 1, linkedin: 3, instagram: 2, facebook: 2, reels: 3, substack: 2, story: 3, cta: 0 };
+
+  function zoneOf(doc, u) { return Math.min(2, Math.floor(3 * u.order / Math.max(1, doc.sentences.length))); }
+  function openerOk(doc, u) { return !doc.openerKeys || !doc.openerKeys.has(u.keys[0]); }
+
+  // Opening line for a card: the best fit for that card's angle from the whole article.
+  function hookUnit(doc, used, maxHeadChars, pref) {
+    const max = maxHeadChars || 200;
+    const pool = usable(doc, used).filter(u => !u.list && u.sents[0].text.length <= max && (!u.spec || u.question) && openerOk(doc, u) &&
+      !(doc.setupKeys && doc.setupKeys.has(u.keys[u.keys.length - 1]) && u.sents.length === 1));
+    const rank = u => u.score * (pref ? pref(u) : 1) * (GENERIC_RX.test(u.text) ? 0.4 : 1) * (u.sents[0].firstInPara ? 1.05 : 1) *
+      (/^the way\b/i.test(u.text) || DANGLING_COLON_RX.test(u.sents[0].text) ? 0.3 : 1) * (/^(?:later|then|after that|eventually)\b/i.test(u.text) ? 0.6 : 1) *
+      (/^(?:the )?(?:most important|first|second|third|last|next|other|same) one\b/i.test(u.text) ? 0.3 : 1);
+    const best = pool.sort((a, b) => rank(b) - rank(a))[0];
     if (best) return best;
-    return usable(doc, used).filter(u => u.sents[0].text.length <= (maxHeadChars || 200) && !u.question).sort((a, b) => b.score - a.score)[0] || null;
+    // nothing ideal left: a list item or a hedged line still makes an honest opening
+    return usable(doc, used).filter(u => u.sents[0].text.length <= max && openerOk(doc, u) && (!u.spec || HEDGE_RX.test(u.text)) && !PREDICTION_RX.test(u.text))
+      .sort((a, b) => rank(b) - rank(a))[0] || null;
+  }
+  // Story keeps the author's own starting point (an opening question in the intro, else the strongest early line).
+  function introHook(doc, used, maxHeadChars) {
+    const intro = introSection(doc);
+    const early = usable(doc, used).filter(u => !u.list && openerOk(doc, u) && (intro >= 0 ? u.section === intro : u.order < Math.max(6, doc.sentences.length * 0.35)));
+    const fits = early.filter(u => u.sents[0].text.length <= (maxHeadChars || 200) && !u.spec);
+    const q = fits.filter(u => u.sents[0].question && (intro >= 0 || u.order < Math.max(3, doc.sentences.length * 0.35))).sort((a, b) => a.order - b.order)[0];
+    if (q) return q;
+    return fits.slice().sort((a, b) => b.score - a.score)[0] || null;
   }
 
   function takeawayUnits(doc, used, n, o) {
@@ -595,16 +647,14 @@
     pool = pool.filter(u => !/\?["'”’)]*$/.test(u.text));
     let list = c >= 0 ? pool.filter(u => u.section === c) : [];
     if (!list.length) list = pool.filter(u => u.order >= doc.sentences.length * 0.7);
-    // every closing line in the conclusion already ends another card → also consider the article's later body lines
     const cu = doc.closingUsed;
-    if (cu && list.length && list.every(u => cu.has(u.id))) {
-      const extra = usable(doc, used, Object.assign({ noQuestion: true }, o)).filter(u => u.order >= doc.sentences.length * 0.55 &&
-        !list.includes(u) && (!u.spec || HEDGE_RX.test(u.text)) && !PREDICTION_RX.test(u.text) && !/\?["'”’)]*$/.test(u.text) && u.sents.length <= 2);
+    if (!list.length || (cu && list.every(u => cu.has(u.id)))) {
+      const extra = pool.filter(u => u.order >= doc.sentences.length * 0.55 && !list.includes(u) && u.sents.length <= 2);
       list = list.concat(extra);
     }
-    // the author's closing words weigh more; a line that already ends another card weighs much less (no 7-of-8 identical endings)
+    // the author's closing words weigh more; a line that already ends another card weighs much less
     const late = u => u.score * (1 + 0.4 * u.order / Math.max(1, doc.sentences.length)) * (u.spec ? 0.85 : 1) *
-      ((doc.closingUsed && doc.closingUsed.has(u.id)) ? 0.15 : 1) * (o.reflective ? Math.min(1.6, Math.max(0.6, u.words / 15)) : 1);
+      ((doc.closingUsed && doc.closingUsed.has(u.id)) ? 0.15 : 1) * (o.reflective ? Math.min(1.6, Math.max(0.6, u.words / 15)) * (REFLECT_RX.test(u.text) ? 1.3 : 1) : 1);
     return list.sort((a, b) => late(b) - late(a)).slice(0, n || 1).sort((a, b) => a.order - b.order);
   }
 
@@ -612,7 +662,8 @@
   function bodyPoints(doc, used, n, o) {
     o = o || {};
     const intro = introSection(doc), concl = conclusionSection(doc);
-    const pool = usable(doc, used, o).filter(u => (doc.sections.length < 3 || (u.section !== intro && u.section !== concl)) && !u.question && (!o.prefer || true));
+    let pool = usable(doc, used, o).filter(u => (doc.sections.length < 3 || (u.section !== intro && u.section !== concl)) && !u.question);
+    if (!pool.length) pool = usable(doc, used, o).filter(u => !u.question);
     const bySection = {};
     pool.forEach(u => { (bySection[u.section] = bySection[u.section] || []).push(u); });
     const rank = u => u.score * (o.prefer ? o.prefer(u) : 1) * (u.spec ? 0.7 : 1) * (o.noSpread ? 1 : spread(doc, u));
@@ -629,24 +680,56 @@
     return picked.sort((a, b) => a.order - b.order);
   }
 
+  // One point from the beginning, middle and end of the article (then the best of what's left), in source order.
+  function acrossArticle(doc, used, n, o) {
+    o = o || {};
+    const pool = usable(doc, used, o).filter(u => !u.question && (!o.noList || !u.list));
+    const rank = u => u.score * (o.prefer ? o.prefer(u) : 1) * (u.spec ? 0.7 : 1) *
+      (/^the way\b/i.test(u.text) || /^(?:the )?(?:most important|first|second|third|last|next|other|same) one\b/i.test(u.text) ? 0.3 : 1);
+    const zones = [[], [], []];
+    pool.forEach(u => zones[zoneOf(doc, u)].push(u));
+    zones.forEach(z => z.sort((a, b) => rank(b) - rank(a)));
+    const picked = [];
+    for (let round = 0; round < 4 && picked.length < n; round++) {
+      for (const z of zones) {
+        const cand = z.find(u => isFree(u, used) && !picked.includes(u));
+        if (cand && picked.length < n) { picked.push(cand); mark(cand, used); }
+      }
+    }
+    return picked.sort((a, b) => a.order - b.order);
+  }
+
   function hashtags(doc, n) {
+    // only topical tags: words from the title/headings or names the source capitalises, used 3+ times
     const tags = [];
     const head = new Set(contentWords(doc.title + ' ' + doc.headings.join(' ')));
-    const kw = (doc.keywords || []).slice().sort((a, b) => (head.has(b.toLowerCase()) - head.has(a.toLowerCase())));
-    kw.forEach(k => {
+    const titleWords = new Set(contentWords(doc.title));
+    const casing = doc.casing || {};
+    const GENERIC_TAG = /^(?:think|thinking|question|questions|inside|outside|sides|sometimes|people|thing|things|idea|ideas|someone|together|answer|answers|picture|perspective|became|become|becomes|looking|little|maybe|probably|actually|already|instead|because|before|after|around|different|another|without|second|minute|minutes|today|start|again)$/i;
+    (doc.keywords || []).forEach(k => {
+      const low = k.toLowerCase();
       const clean = k.replace(/[^A-Za-z0-9]/g, '');
-      if (clean.length < 4 || /^\d+$/.test(clean)) return;
-      const tag = '#' + clean.charAt(0).toUpperCase() + clean.slice(1);
+      if (clean.length < 4 || /^\d+$/.test(clean) || GENERIC_TAG.test(clean)) return;
+      const proper = /^[A-Z]/.test(casing[low] || '');
+      if (!(head.has(low) || proper) || ((doc.freq || {})[low] || 0) < 3) return;
+      const plural = titleWords.has(low + 's') && !titleWords.has(low) ? clean + 's' : clean; // "#Layers" when the title says Layers
+      const tag = '#' + plural.charAt(0).toUpperCase() + plural.slice(1);
       if (!tags.some(t => t.toLowerCase() === tag.toLowerCase())) tags.push(tag);
     });
     return tags.slice(0, n);
   }
 
-  function sourceQuestion(doc, used) {
-    // a discussion question that stands on its own: no quoted dialogue, no "she/he" from the story, no "that experiment"
-    const q = doc.questions.filter(s => !used.has(keyOf(s.text)) && s.text.length <= 180 && wordCount(s.text) >= 4 && !needsContextAlone(s) &&
-      !s.needsContext && !/["“”]/.test(s.text) && !/\b(?:she|her|he|him|his)\b/i.test(s.text));
-    return q.length ? q[q.length - 1].text : '';
+  // A discussion question that stands on its own and that no other card has asked.
+  function sourceQuestion(doc, used, which) {
+    const q = doc.questions.filter(s => !used.has(keyOf(s.text)) && !(doc.questionKeys && doc.questionKeys.has(keyOf(s.text))) &&
+      s.text.length <= 180 && wordCount(s.text) >= 4 && !needsContextAlone(s) &&
+      !s.needsContext && !/["“”]/.test(s.text) && !/\b(?:she|her|he|him|his)\b/i.test(s.text) && !/:\s/.test(s.text) && !/^(?:what|who|why|how|where)\b.*\b(?:there|it|that|this)\?$/i.test(s.text) &&
+      /^(?:what|who|why|how|where|when|which|do|does|did|is|are|was|were|can|could|would|will|should|have|has|if)\b/i.test(s.text));
+    if (!q.length) return '';
+    const pick = which === 'last' ? q[q.length - 1] : q.slice().sort((a, b) => b.score - a.score || b.order - a.order)[0];
+    used.add(keyOf(pick.text));
+    if (doc.questionKeys) doc.questionKeys.add(keyOf(pick.text));
+    return pick.text;
   }
   function needsContextAlone(s) { return WEAK_START.test(s.text); }
 
@@ -663,7 +746,7 @@
   function fitParts(parts, max, sep) {
     sep = sep === undefined ? '\n\n' : sep;
     const out = parts.filter(p => p && p.text);
-    const build = () => out.map(p => p.text).join(sep).trim();
+    const build = () => out.map(p => p.text).join(sep);
     let text = build();
     while (text.length > max) {
       let idx = -1;
@@ -685,151 +768,175 @@
     /^Key points:$/, /^What['’]s your take\?$/, /^What do you think\?$/, /^Let me know in the comments\.$/,
     /^Save this for later\. ♾️$/, /^Questions about [^?]{1,60}\?$/, /^Drop them in the comments\.$/,
     /^Questions\?$/, /^Want the full breakdown(?: of [^?]{1,120})?\?$/, /^Read it here: (?:\S+|\[ADD LINK\])$/, /^Read the full piece: \S+$/,
-    /^Link: \S+$/, /^Drop your answer in the comments\.$/, /^Read the full breakdown: (?:\S+|\[ADD LINK\])$/
+    /^Link: \S+$/, /^Drop your answer in the comments\.$/, /^Read the full breakdown: (?:\S+|\[ADD LINK\])$/,
+    /^Full article: \S+$/, /^Read the full article: \S+$/
   ];
   const LABEL_RX = /^(?:HOOK \(0–3s\):|ON-SCREEN TEXT:|SCRIPT:|CLOSE:|SLIDE \d+|Key points:)$/;
   const RUNTIME_RX = /^≈ \d+s spoken at a normal pace \(rough estimate\)$/;
   const PLACEHOLDER_RX = /\[(?:ADD|INSERT|YOUR|TBD|TODO|TK|LINK|URL|NAME|PLACEHOLDER)[^\]]*\]|\{\{[^}]*\}\}|\bTBD\b|\blorem ipsum\b/i;
   const INTERNAL_RX = /\bFROM YOUR SOURCE\b|\bOPTIONS \(pick one|\bINTERNAL\b|\bDEBUG\b|\bNEEDS REVIEW\b|\bundefined\b|\bnull\b|\[object Object\]/;
 
+  function cleanLink(l) {
+    const s = collapse(l);
+    return /^https?:\/\/[^\s<>"']+\.[^\s<>"']+$/i.test(s) ? s : '';
+  }
+  function linkOf(doc) { return doc.link || doc.urls[0] || ''; }
+
   // ---------- platform drafts ----------
   function generate(kind, raw) {
     const doc = typeof raw === 'string' ? parse(raw) : raw;
     if (!doc.units.length && !doc.title) return '';
-    const used = new Set();
+    // strict (default inside generateAll): sentences other cards already used are off-limits
+    // relaxed (only when a card can't be built from fresh lines): body lines may repeat, but never another card's opening or closing line
+    const used = new Set(doc.strict && doc.globalUsed ? doc.globalUsed : [...(doc.openerKeys || []), ...(doc.closingKeys || [])]);
+    doc._used = used;
     const title = doc.title;
     const tags = hashtags(doc, 4);
+    const link = linkOf(doc);
     const P = (text, optional) => ({ text, optional: !!optional });
     // a proper noun the source itself capitalises mid-sentence (e.g. "Bitcoin"), else no topic
     const topic = (doc.keywords || []).find(k => /^[A-Z]/.test((doc.casing || {})[k.toLowerCase()] || '')) || '';
+    const opened = u => { if (u && doc.openerKeys) doc.openerKeys.add(u.keys[0]); };
 
     switch (kind) {
       case 'x': {
-        // punchy: one idea in short beats ("…problem: How do you…? That's the breakthrough. Not the price chart."), ≤280
+        // ANGLE — the sharpest line: one complete idea from anywhere in the article, in short beats; link if given
+        const linkLine = link ? `Full article: ${link}` : '';
+        const room = LIMITS.x - (linkLine ? linkLine.length + 2 : 0);
         const parts = [];
-        const punchy = usable(doc, used, { maxChars: 240, noQuestion: true }).filter(u => u.sents.length >= 2 && !u.spec && !u.list &&
-          u.sents.every(x => wordCount(x.text) <= 20) && speakable(u.text) && !/["“”]/.test(u.text.replace(/“[^”]{1,30}”/g, '')))
-          .sort((a, b) => b.score * (1 + 0.15 * b.sents.length) * spread(doc, b) - a.score * (1 + 0.15 * a.sents.length) * spread(doc, a))[0];
-        const t = punchy || takeawayUnits(doc, used, 1, { maxChars: 230 })[0] || hookUnit(doc, used, 230);
-        if (t && t.chars <= 280) { parts.push(P(t.text)); mark(t, used); }
-        if (!punchy) {
-          const fact = bodyPoints(doc, used, 1, { maxWords: 25, facts: true, prefer: u => (/\d/.test(u.text) ? 1.3 : 1) * (u.list ? 0.6 : 1) })[0];
-          if (fact) parts.push(P(fact.text, !!parts.length));
-        }
-        if (tags[0]) parts.push(P(tags.slice(0, 2).join(' '), true));
-        if (!parts.length && title) parts.push(P(title));
+        const sharp = u => (CONTRAST_RX.test(u.text) ? 1.25 : 1) * (/\d/.test(u.text) ? 1.1 : 1) * (GENERIC_RX.test(u.text) ? 0.4 : 1) * spread(doc, u);
+        const base = usable(doc, used, { maxChars: Math.min(240, room), noQuestion: true }).filter(u => openerOk(doc, u) && !u.spec && !u.list && speakable(u.text) &&
+          !/["“”]/.test(u.text.replace(/“[^”]{1,30}”/g, '')));
+        const punchy = base.filter(u => u.sents.length >= 2 && u.sents.every(x => wordCount(x.text) <= 20))
+          .sort((a, b) => b.score * (1 + 0.15 * b.sents.length) * sharp(b) - a.score * (1 + 0.15 * a.sents.length) * sharp(a))[0];
+        const single = base.filter(u => wordCount(u.text) >= 6).sort((a, b) => b.score * sharp(b) - a.score * sharp(a))[0];
+        const t = punchy || single;
+        if (t) { parts.push(P(t.text)); mark(t, used); opened(t); }
+        if (linkLine) parts.push(P(linkLine));
+        if (t && tags[0] && !linkLine) parts.push(P(tags[0], true));
         return fitParts(parts, LIMITS.x);
       }
       case 'linkedin': {
-        // professional: title, the main point up front, structured points, the practical close, a question
-        // open on a question the reader can't ignore, then structure, then the article's closing idea
-        const lead = hookUnit(doc, used, 220);
-        if (lead) mark(lead, used);
+        // ANGLE — the lesson: the main point up front, key points from the beginning/middle/end, the author's conclusion
+        const lead = hookUnit(doc, used, 240, u => (/["“”]/.test(u.sents[0].text) ? 0.5 : 1) * (INSIGHT_RX.test(u.text) ? 1.3 : 1) * (u.question ? 0.3 : 1) * (u.sents.length > 1 ? 1.1 : 1) *
+          (/[\/:]/.test(u.sents[0].text) ? 0.5 : 1) * (u.section === introSection(doc) || u.section === conclusionSection(doc) ? 1.3 : 1) * (wordCount(u.sents[0].text) >= 10 ? 1.15 : 0.85));
+        if (lead) { mark(lead, used); opened(lead); }
         const end = takeawayUnits(doc, used, 1)[0];
         if (end) mark(end, used);
-        const pts = bodyPoints(doc, used, 4, { maxWords: 45, facts: true });
-        const q = sourceQuestion(doc, used);
+        const pts = acrossArticle(doc, used, 3, { maxWords: 45, facts: true, prefer: u => (INSIGHT_RX.test(u.text) ? 1.2 : 1) * (u.list ? 0.8 : 1) });
+        const q = sourceQuestion(doc, used, 'best');
         const parts = [];
         if (title) parts.push(P(title));
         if (lead) parts.push(P(lead.text));
         if (pts.length >= 2) parts.push(P('Key points:\n\n' + pts.map(p => `→ ${p.text}`).join('\n\n')));
         else pts.forEach(p => parts.push(P(p.text)));
         if (end) parts.push(P(end.text));
-        parts.push(P(q || 'What’s your take?'));
+        if (q) parts.push(P(q));
+        if (link) parts.push(P(`Read the full article: ${link}`));
         if (tags.length) parts.push(P(tags.slice(0, 3).join(' '), true));
         return fitParts(parts, LIMITS.linkedin);
       }
       case 'instagram': {
-        const h = hookUnit(doc, used, SOFT.instagramFirstLine);
+        // ANGLE — save-worthy: a short scroll-stopping first line, practical points, one line to keep (no link: captions don't link)
+        const h = hookUnit(doc, used, SOFT.instagramFirstLine, u => (/["“”:]/.test(u.sents[0].text) ? 0.4 : 1) * (wordCount(u.sents[0].text) <= 14 ? 1.3 : 1) * (u.question ? 1.2 : 1) * (u.sents.length <= 2 ? 1.1 : 0.8));
         const parts = [];
         if (h) {
           parts.push(P(h.sents[0].text));
           if (h.sents.length > 1) parts.push(P(h.sents.slice(1).map(s => s.text).join(' ')));
-          mark(h, used);
-        } else if (title && title.length <= SOFT.instagramFirstLine) parts.push(P(title));
-        // practical, save-worthy points: tips/list items first
-        const pts = bodyPoints(doc, used, 2, { maxWords: 30, prefer: u => (u.list ? 1.6 : 1) * (u.spec ? 0.5 : 1) });
+          mark(h, used); opened(h);
+        }
+        const pts = acrossArticle(doc, used, 3, { maxWords: 28, prefer: u => (u.list ? 1.6 : 1) * (IMPERATIVE_RX.test(u.text) ? 1.4 : 1) * (u.spec ? 0.5 : 1) * (u.words <= 18 ? 1.2 : 1) });
         pts.forEach(p => parts.push(P(`• ${p.text}`)));
-        const end = takeawayUnits(doc, used, 1)[0];
+        const end = takeawayUnits(doc, used, 3, { maxChars: 180 }).filter(u => u.words >= 6).pop();
         if (end) { parts.push(P(end.text)); mark(end, used); }
-        parts.push(P('Save this for later. ♾️', true));
-        if (tags.length) parts.push(P(tags.join(' '), true));
+        if (parts.length) parts.push(P('Save this for later. ♾️', true));
+        if (parts.length && tags.length) parts.push(P(tags.join(' '), true));
         return fitParts(parts, LIMITS.instagram);
       }
       case 'facebook': {
-        // conversational: open with the question, explain one idea in a short paragraph, land it, invite discussion
-        const h = hookUnit(doc, used, 220);
-        if (h) mark(h, used);
-        // the richest explanation: a multi-sentence unit from the body
-        const explain = bodyPoints(doc, used, 1, { maxWords: 70, facts: true, prefer: u => 1 + 0.35 * (u.sents.length - 1) - (u.list ? 0.5 : 0) });
-        if (explain[0]) {
-          const nxt = doc.units[explain[0].id + 1];
-          if (nxt && nxt.section === explain[0].section && !nxt.list && !nxt.orphan && !nxt.cta && !nxt.question && isFree(nxt, used) && explain[0].words + nxt.words <= 90) { explain.push(nxt); mark(nxt, used); }
+        // ANGLE — the story: a personal/narrative moment, the paragraph that plays it out, then a real question
+        const h = hookUnit(doc, used, 260, u => (/^(?:later|then|after that|eventually|so)\b/i.test(u.text) ? 0.6 : 1) * (STORY_RX.test(u.text) ? 1.7 : 1) * (PERSONAL_RX.test(u.text) ? 1.25 : 1) * (u.sents.length > 1 ? 1.2 : 1) * (u.question ? 0.5 : 1));
+        if (h) { mark(h, used); opened(h); }
+        const explain = [];
+        if (h) {
+          for (let i = h.id + 1; i < doc.units.length && explain.length < 4; i++) {
+            const nxt = doc.units[i];
+            if (nxt.section !== h.section || nxt.list || nxt.cta || nxt.question) break;
+            // keep the story contiguous: stop at the first line that can't follow (used elsewhere, fragment, line-break damage)
+            if (nxt.orphan || !isFree(nxt, used) || MANGLED_RX.test(nxt.text) || nxt.sents.some(x => wordCount(x.text) < 3 || DANGLING_COLON_RX.test(x.text))) break;
+            if (explain.reduce((a, u) => a + u.words, 0) + nxt.words > 110) break;
+            explain.push(nxt); mark(nxt, used);
+          }
+        }
+        if (!explain.length) {
+          const e = bodyPoints(doc, used, 1, { maxWords: 70, facts: true, prefer: u => 1 + 0.35 * (u.sents.length - 1) - (u.list ? 0.5 : 0) });
+          explain.push(...e);
         }
         const end = takeawayUnits(doc, used, 1)[0];
         if (end) mark(end, used);
-        const q = sourceQuestion(doc, used);
+        const q = sourceQuestion(doc, used, 'best');
         const parts = [];
         if (h) parts.push(P(h.text)); else if (title) parts.push(P(title));
         if (explain.length) parts.push(P(explain.map(u => u.text).join(' ')));
         if (end) parts.push(P(end.text));
-        parts.push(P(q || 'What do you think? Let me know in the comments.'));
+        if (link) parts.push(P(`Full article: ${link}`));
+        if (q) parts.push(P(q));
         return fitParts(parts, LIMITS.facebook);
       }
       case 'reels': {
-        // spoken script: hook → answer → 3 beats in order → close
-        const h = hookUnit(doc, used, 140);
+        // ANGLE — spoken explainer: a hook you can say in 3 seconds, beats from the beginning, middle and end, a spoken close
+        const h = hookUnit(doc, used, 140, u => (u.question ? 1.5 : 1) * (speakable(u.sents[0].text) ? 1 : 0.2) * (wordCount(u.sents[0].text) <= 16 ? 1.2 : 1));
         const lines = [];
         const spoken = [];
         if (h) {
-          mark(h, used);
+          mark(h, used); opened(h);
           lines.push('HOOK (0–3s):', h.sents[0].text);
           spoken.push(h.sents[0].text);
+          if (h.question && doc.questionKeys) doc.questionKeys.add(h.keys[0]);
         }
         if (title && title.length <= 60) lines.push('', 'ON-SCREEN TEXT:', title);
         lines.push('', 'SCRIPT:');
         if (h && h.sents.length > 1) { const rest = h.sents.slice(1).map(s => s.text).join(' '); if (speakable(rest)) { lines.push(rest); spoken.push(rest); } }
-        const beats = bodyPoints(doc, used, 3, { maxWords: 32, speakable: true, onePerSection: true, prefer: u => (u.list ? 0.7 : 1) *
+        const beats = acrossArticle(doc, used, 3, { maxWords: 32, speakable: true, noList: false, prefer: u => (u.list ? 0.7 : 1) *
           (/\b(?:is|are|means|works|uses|lets|controls|records|verifies)\b/i.test(u.text) ? 1.3 : 1) * (u.sents.length === 1 && /^(?:imagine|think of|most|some)\b/i.test(u.text) ? 0.5 : 1) * (/["“”]/.test(u.text) ? 0.5 : 1) });
         let close = takeawayUnits(doc, used, 1, { speakable: true, maxWords: 40 })[0];
         if (close) mark(close, used);
-        else if (beats.length) close = beats.pop();          // land on the last beat instead of trailing off
-        else if (h && h.sents.length > 1 && lines[lines.length - 1] !== 'SCRIPT:') { lines.pop(); close = { text: spoken.pop() }; }
+        else if (beats.length > 1) close = beats.pop();          // land on the last beat instead of trailing off
         beats.forEach(b => { lines.push(b.text); spoken.push(b.text); });
         if (lines[lines.length - 1] === 'SCRIPT:') { lines.pop(); if (lines[lines.length - 1] === '') lines.pop(); }
         if (close) { lines.push('', 'CLOSE:', close.text); spoken.push(close.text); }
+        if (!spoken.length) return '';
         const secs = Math.round(wordCount(spoken.join(' ')) / 2.5); // ~150 spoken words per minute
         lines.push('', `≈ ${secs}s spoken at a normal pace (rough estimate)`);
         return lines.join('\n').trim();
       }
       case 'substack': {
-        // stands alone: the article's core insight, the line that grounds it, then a closing thought of its own
-        const insight = bodyPoints(doc, used, 1, { maxWords: 45, facts: true, noSpread: true, prefer: u => (1 + 0.2 * (u.sents.length - 1) - (u.list ? 0.4 : 0)) * (/["“”:]/.test(u.text) ? 0.4 : 1) * (wordCount(u.text) >= 12 ? 1.3 : 1) })[0];
+        // ANGLE — the reflection: the author's most personal, considered thought, the line that grounds it, a closing reflection
+        const pool = usable(doc, used, { maxWords: 60 }).filter(u => openerOk(doc, u) && !u.list && !u.question && (!u.spec || HEDGE_RX.test(u.text)) && !PREDICTION_RX.test(u.text) && !/["“”]/.test(u.text));
+        const refl = u => u.score * (REFLECT_RX.test(u.text) || OPINION_RX.test(u.text) ? 1.6 : 1) * (PERSONAL_RX.test(u.text) ? 1.2 : 1) * (wordCount(u.text) >= 12 ? 1.3 : 0.8) * (1 + 0.2 * (u.sents.length - 1));
+        const insight = pool.sort((a, b) => refl(b) - refl(a))[0];
         const parts = [];
         if (insight) {
-          parts.push(P(insight.text));
+          parts.push(P(insight.text)); mark(insight, used); opened(insight);
           const nxt = doc.units[insight.id + 1];
           if (nxt && nxt.section === insight.section && !nxt.orphan && !nxt.cta && !nxt.list && !nxt.question && isFree(nxt, used) && nxt.words <= 40) { parts.push(P(nxt.text, true)); mark(nxt, used); }
-        } else {
-          const h = hookUnit(doc, used, 220);
-          if (h) { parts.push(P(h.text)); mark(h, used); }
         }
-        const end = takeawayUnits(doc, used, 1, { reflective: true })[0];
+        const end = takeawayUnits(doc, used, 1, { reflective: true }).filter(u => u.words >= 8)[0] || takeawayUnits(doc, used, 2, { reflective: true }).filter(u => u.words >= 8)[0];
         if (end) { parts.push(P(end.text)); mark(end, used); }
-        if (!parts.length && title) parts.push(P(title));
+        if (link && parts.length) parts.push(P(`Read it here: ${link}`));
         let text = fitParts(parts, SOFT.substack);
         if (text.length > SOFT.substack) text = fitParts(parts, LIMITS.substack);
         return text;
       }
       case 'story': {
-        // one idea, slide by slide, in source order; each slide a complete sentence.
+        // ANGLE — step by step: one idea, slide by slide, in source order; each slide a complete sentence.
         // Best case: the author's own step-by-step run (e.g. a "30-second version") — used as-is, in order.
-        const h = hookUnit(doc, used, SOFT.storySlide);
+        const h = introHook(doc, used, SOFT.storySlide);
         const hookFits = h && h.sents.every(s => s.text.length <= SOFT.storySlide);
         const concl = conclusionSection(doc);
         let run = null;
         doc.sections.forEach((sec, si) => {
-          const us = doc.units.filter(u => u.section === si && !u.orphan && !u.cta && !u.list && !u.question &&
+          const us = doc.units.filter(u => u.section === si && !u.orphan && !u.cta && !u.list && !u.question && isFree(u, used) &&
             u.sents.every(x => x.text.length <= SOFT.storySlide && !/["“”]/.test(x.text)) && !(hookFits && u === h));
           const score = us.length * (si === concl ? 1.5 : 1);
           if (us.length >= 4 && (!run || score > run.score)) {
@@ -850,35 +957,38 @@
           if (hookFits) mark(h, used);
           const end = takeawayUnits(doc, used, 1, { maxChars: SOFT.storySlide })[0];
           if (end) mark(end, used);
-          const room = Math.max(1, Math.min(3, 6 - (hookFits ? h.sents.length : 1) - (end ? 1 : 0)));
-          const pts = bodyPoints(doc, used, room, { maxChars: SOFT.storySlide, facts: true, onePerSection: true, prefer: u => (u.sents.length === 1 ? 1.2 : 1) });
+          const room = Math.max(1, Math.min(4, 6 - (hookFits ? h.sents.length : 1) - (end ? 1 : 0)));
+          const pts = acrossArticle(doc, used, room, { maxChars: SOFT.storySlide, facts: true, noList: true, prefer: u => (u.sents.length === 1 ? 1.2 : 1) });
           if (hookFits) units.push(h);
           units.push(...pts);
           if (end) units.push(end);
         }
         units.sort((a, b) => a.order - b.order); // the story follows the source's own order
+        if (units[0]) opened(units[0]);
+        if (units[0] && units[0].question && doc.questionKeys) doc.questionKeys.add(units[0].keys[0]);
         const slides = [];
         if (!hookFits && title) slides.push(title);
         units.forEach(u => { if (slides.length + u.sents.length <= 6) u.sents.forEach(x => slides.push(x.text)); });
-        if (doc.urls[0]) slides.push(`Link: ${doc.urls[0]}`);
+        if (link && slides.length) slides.push(`Link: ${link}`);
         return slides.map((s, i) => `SLIDE ${i + 1}\n${s}`).join('\n\n');
       }
       case 'cta': {
+        // ANGLE — the invitation:
         // 1) the source's own call to action, if it has one
-        // 2) otherwise a soft invitation built only from the article's own advice + its own discussion question
-        // 3) a link line: the source's URL, or an [ADD LINK] placeholder that keeps the card at NEEDS REVIEW
+        // 2) otherwise a soft invitation built only from the article's own advice + its own closing question
+        // 3) a link line: the link you gave, the source's URL, or an [ADD LINK] placeholder that keeps the card at NEEDS REVIEW
         const lines = [];
-        const link = doc.urls[0];
-        doc.ctaLines.slice(0, 2).forEach(c => lines.push(c.text));
+        doc.ctaLines.slice(0, 2).forEach(c => { lines.push(c.text); used.add(keyOf(c.text)); });
         if (!lines.length) {
-          const invite = doc.units.filter(u => !u.orphan && !u.question && INVITE_RX.test(u.text) && u.words <= 40 &&
+          const invite = doc.units.filter(u => !u.orphan && !u.question && INVITE_RX.test(u.text) && u.words <= 40 && isFree(u, used) &&
             !/\b(?:she|her|he|him|his)\b/i.test(u.text) && !/["“”]/.test(u.text) && !PREDICTION_RX.test(u.text))
             .sort((a, b) => (b.list - a.list) || (b.score - a.score))[0];
-          if (invite) lines.push(invite.text);
-          const q = sourceQuestion(doc, new Set());
+          if (invite) { lines.push(invite.text); mark(invite, used); }
+          const q = sourceQuestion(doc, used, 'last');
           if (q) lines.push(`${q} Drop your answer in the comments.`);
-          else lines.push(topic ? `Questions about ${topic}? Drop them in the comments.` : 'Questions? Drop them in the comments.');
-          lines.push(`Read the full breakdown: ${link || '[ADD LINK]'}`);
+          else if (topic) lines.push(`Questions about ${topic}? Drop them in the comments.`);
+          if (lines.length || !link) lines.push(`Read the full breakdown: ${link || '[ADD LINK]'}`);
+          else lines.push(`Read the full breakdown: ${link}`);
         } else {
           if (link) lines.push(`Read the full piece: ${link}`);
           if (topic) lines.push(`Questions about ${topic}? Drop them in the comments.`);
@@ -897,7 +1007,9 @@
     const t = String(text || '');
     const issues = [];
     const add = m => { if (!issues.includes(m)) issues.push(m); };
-    if (!t.trim()) return { ok: false, issues: ['Empty'] };
+    // reasons the engine itself found while drafting (thin source, overlap with another card) — until you edit the card
+    if (!opts.edited && doc.cardNotes && doc.cardNotes[kind] && doc.cardDrafts && doc.cardDrafts[kind] === t) doc.cardNotes[kind].forEach(add);
+    if (!t.trim()) return { ok: false, issues: issues.length ? issues : ['Empty'] };
     const limit = LIMITS[kind];
     if (limit && t.length > limit) add(`Over the ${limit}-character limit`);
     if (/\[ADD LINK\]/.test(t)) add('[ADD LINK] needs your link — the source has no URL and the engine never invents one. Paste your link or delete that line.');
@@ -970,31 +1082,108 @@
     return { ok: issues.length === 0, issues };
   }
 
-  function generateAll(raw, kinds) {
+  // Content sentences of a draft (no labels, template lines, title, hashtags) as source keys.
+  function contentKeys(text, doc) {
+    const titleKey = keyOf(doc.title || '');
+    const keys = [];
+    String(text || '').split('\n').map(l => l.trim()).filter(Boolean).forEach(line => {
+      if (LABEL_RX.test(line) || RUNTIME_RX.test(line) || /^(?:#[A-Za-z0-9_]+\s*)+$/.test(line)) return;
+      const body = line.replace(/^(?:→|•|-|\d+\.)\s*/, '');
+      if (titleKey && keyOf(body) === titleKey) return;
+      splitSentences(body).forEach(s => {
+        if (TEMPLATE_RX.some(rx => rx.test(s)) || /^Drop your answer in the comments\.$/.test(s) || PLACEHOLDER_RX.test(s)) return;
+        const k = keyOf(s);
+        if (k) keys.push(k);
+      });
+    });
+    return keys;
+  }
+  function firstContentKey(text, doc) { return contentKeys(text, doc)[0] || ''; }
+
+  function generateAll(raw, kinds, opts) {
+    if (kinds && !Array.isArray(kinds)) { opts = kinds; kinds = null; }
     kinds = kinds || ['x', 'linkedin', 'instagram', 'facebook', 'reels', 'substack', 'story', 'cta'];
+    opts = opts || {};
     const doc = parse(raw);
+    doc.link = cleanLink(opts.link || '');
     const outputs = {};
     const checks = {};
+    const notes = {};
     doc.useCount = {};
     doc.closingUsed = new Set();
-    // Story first: it follows the author's own step-by-step run, so its ending is fixed;
-    // the other cards then pick closings it hasn't used. Output order is unchanged.
-    const genOrder = kinds.filter(k => k === 'story').concat(kinds.filter(k => k !== 'story'));
+    doc.globalUsed = new Set();   // every sentence any card has used: off-limits to the next cards
+    doc.openerKeys = new Set();   // opening lines already taken
+    doc.questionKeys = new Set(); // questions already asked
+    doc.closingKeys = new Set();  // closing lines already used
+    const usedBy = {};            // sentence key -> card that used it first
+    // Story first (it follows the author's own step-by-step run), then the CTA (it keeps the article's
+    // closing question), then the rest. Output order is unchanged.
+    // Questions are scarce, so the cards that live on them (Reels hook, Facebook conversation) pick before LinkedIn.
+    const PRIORITY = ['story', 'cta', 'x', 'reels', 'facebook', 'linkedin', 'instagram', 'substack'];
+    const genOrder = PRIORITY.filter(k => kinds.includes(k)).concat(kinds.filter(k => !PRIORITY.includes(k)));
     genOrder.forEach(k => {
-      outputs[k] = generate(k, doc);
-      checks[k] = validate(k, outputs[k], doc);
-      const outKey = ' ' + keyOf(outputs[k]) + ' ';
-      const contentLines = outputs[k].split('\n').map(l => l.trim()).filter(l => l && !LABEL_RX.test(l) && !RUNTIME_RX.test(l) &&
+      notes[k] = [];
+      doc.strict = true;
+      let out = generate(k, doc);
+      let used = doc._used;
+      const have = contentKeys(out, doc).length;
+      if (have < (MIN_CONTENT[k] || 0)) {
+        // not enough fresh material: build the best draft we can, then say plainly that it overlaps
+        doc.strict = false;
+        const relaxed = generate(k, doc);
+        const rk = contentKeys(relaxed, doc);
+        const reused = rk.filter(key => doc.globalUsed.has(key));
+        if (rk.length > have) {
+          out = relaxed; used = doc._used;
+          const from = Array.from(new Set(reused.map(key => usedBy[key]).filter(Boolean))).map(c => NAMES[c]);
+          notes[k].push(reused.length
+            ? `Not enough source material for a distinct ${NAMES[k]} draft — it reuses ${reused.length} line${reused.length > 1 ? 's' : ''} from ${from.join(', ') || 'other cards'}. Add more to your source or edit this one.`
+            : `Thin draft — not enough source material for a full ${NAMES[k]} post. Add more or edit.`);
+        } else if (out.trim()) {
+          notes[k].push(`Thin draft — not enough source material for a full ${NAMES[k]} post. Add more or edit.`);
+        } else {
+          notes[k].push(`Not enough source material for the ${NAMES[k]} draft. Add more to your source.`);
+        }
+        doc.strict = true;
+      }
+      outputs[k] = out;
+      const keys = contentKeys(out, doc);
+      keys.forEach(key => { if (!usedBy[key]) usedBy[key] = k; doc.globalUsed.add(key); });
+      (used || new Set()).forEach(key => doc.globalUsed.add(key));
+      const fk = keys[0];
+      if (fk) doc.openerKeys.add(fk);
+      keys.forEach(key => { if (doc.questions.some(q => keyOf(q.text) === key)) doc.questionKeys.add(key); });
+      const lastKey = keys.filter(key => !doc.questions.some(q => keyOf(q.text) === key)).pop();
+      if (lastKey) doc.closingKeys.add(lastKey);
+      const outKey = ' ' + keyOf(out) + ' ';
+      const contentLines = out.split('\n').map(l => l.trim()).filter(l => l && !LABEL_RX.test(l) && !RUNTIME_RX.test(l) &&
         !/^(?:#[A-Za-z0-9_]+\s*)+$/.test(l) && !TEMPLATE_RX.some(rx => rx.test(l)) && !/\?$/.test(l));
       const lastLine = contentLines.length ? keyOf(contentLines[contentLines.length - 1].replace(/^(?:→|•)\s*/, '')) : '';
       doc.units.forEach(u => { if (lastLine && lastLine.endsWith(u.keys[u.keys.length - 1])) doc.closingUsed.add(u.id); });
       doc.units.forEach(u => { if (u.keys.every(key => outKey.includes(' ' + key + ' '))) doc.useCount[u.id] = (doc.useCount[u.id] || 0) + 1; });
     });
-    delete doc.useCount;
-    delete doc.closingUsed;
+    // cross-card checks: no two cards open alike or ask the same question
+    const firstOf = {};
+    kinds.forEach(k => {
+      const f = firstContentKey(outputs[k], doc);
+      const twin = f && Object.keys(firstOf).find(o => firstOf[o] === f);
+      if (twin) notes[k].push(`Opens with the same line as ${NAMES[twin]} — edit the opening or add more source.`);
+      if (f) firstOf[k] = f;
+    });
+    const qOwner = {};
+    kinds.forEach(k => {
+      contentKeys(outputs[k], doc).filter(key => doc.questions.some(q => keyOf(q.text) === key)).forEach(key => {
+        if (qOwner[key] && qOwner[key] !== k) notes[k].push(`Asks the same question as ${NAMES[qOwner[key]]}.`);
+        else qOwner[key] = k;
+      });
+    });
+    ['useCount', 'closingUsed', 'globalUsed', 'openerKeys', 'questionKeys', 'closingKeys', 'strict', '_used'].forEach(p => delete doc[p]);
+    doc.cardNotes = notes;
+    doc.cardDrafts = Object.assign({}, outputs);
+    kinds.forEach(k => { checks[k] = validate(k, outputs[k], doc); });
     const ordered = {}; kinds.forEach(k => { ordered[k] = outputs[k]; });
-    return { doc, outputs: ordered, checks };
+    return { doc, outputs: ordered, checks, notes };
   }
 
-  return { parse, splitSentences, generate, generateAll, validate, sentenceIssues, isPrivateText, shorten, LIMITS, keyOf };
+  return { parse, splitSentences, generate, generateAll, validate, sentenceIssues, isPrivateText, shorten, LIMITS, ANGLES, NAMES, keyOf, cleanLink, contentKeys, fixBrands };
 });

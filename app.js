@@ -12,6 +12,9 @@ const template = document.getElementById('assetTemplate');
 const timeSaved = document.getElementById('timeSaved');
 const sourceUsed = document.getElementById('sourceUsed');
 const staleBanner = document.getElementById('staleBanner');
+const sourceLink = document.getElementById('sourceLink');
+const linkError = document.getElementById('linkError');
+const shareSheet = document.getElementById('shareSheet');
 
 const STORE_KEY = 'infin8-content-engine';
 let currentDoc = null; // parsed source the current drafts were made from (for validation)
@@ -50,6 +53,13 @@ function fingerprint(text) {
   return (h >>> 0).toString(36) + ':' + s.length;
 }
 
+// the link is part of what the drafts were made from (empty link = same fingerprint as before this version)
+function currentLink() { return Infin8Engine.cleanLink(sourceLink.value); }
+function sourceFingerprint(text) {
+  const link = currentLink();
+  return fingerprint(String(text || '').trim() + (link ? '\n\u0000link:' + link : ''));
+}
+
 // ---------- notices / undo ----------
 let noticeTimer = null;
 let undoHandler = null;
@@ -84,7 +94,7 @@ function updateCount() {
 function updateStale() {
   const saved = getSavedState();
   const hasResults = !results.classList.contains('hidden');
-  const stale = hasResults && saved.sourceHash && saved.sourceHash !== fingerprint(source.value);
+  const stale = hasResults && saved.sourceHash && saved.sourceHash !== sourceFingerprint(source.value);
   staleBanner.classList.toggle('hidden', !stale);
   document.querySelectorAll('.asset').forEach(card => card.classList.toggle('is-stale', !!stale));
   document.querySelectorAll('.asset').forEach(card => refreshStatus(card));
@@ -96,12 +106,27 @@ source.addEventListener('input', () => {
   updateStale();
 });
 
+function checkLink() {
+  const raw = sourceLink.value.trim();
+  const bad = !!raw && !Infin8Engine.cleanLink(raw);
+  linkError.classList.toggle('hidden', !bad);
+  sourceLink.classList.toggle('invalid', bad);
+  return !bad;
+}
+sourceLink.addEventListener('input', () => {
+  checkLink();
+  setSavedState({ link: sourceLink.value.trim() });
+  updateStale();
+});
+
 function snapshot() {
   return JSON.parse(JSON.stringify(getSavedState()));
 }
 function restore(snap) {
   localStorage.setItem(STORE_KEY, JSON.stringify(snap));
   source.value = snap.source || '';
+  sourceLink.value = snap.link || '';
+  checkLink();
   updateCount();
   if (snap.outputs && Object.keys(snap.outputs).length && snap.source) {
     renderOutputs(snap.source, true);
@@ -116,6 +141,8 @@ clearBtn.addEventListener('click', () => {
   if (!hasAnything) { source.focus(); return; }
   const snap = snapshot();
   source.value = '';
+  sourceLink.value = '';
+  checkLink();
   localStorage.removeItem(STORE_KEY);
   assetGrid.innerHTML = '';
   results.classList.add('hidden');
@@ -170,7 +197,11 @@ function refreshStatus(card) {
   let label = 'READY';
   let cls = '';
   let reasons = [];
-  if (!output.value.trim()) { label = 'EMPTY'; cls = 'warn'; }
+  if (!output.value.trim()) {
+    // an empty card says why (e.g. not enough source material) instead of a bare EMPTY
+    reasons = check.issues.filter(i => i !== 'Empty');
+    label = reasons.length ? 'NEEDS REVIEW' : 'EMPTY'; cls = 'warn';
+  }
   else if (limit && len > limit) { label = 'TOO LONG'; cls = 'warn'; reasons = check.issues; }
   else if (card.classList.contains('is-stale')) { label = 'OUT OF DATE'; cls = 'warn'; }
   else if (!check.ok) { label = 'NEEDS REVIEW'; cls = 'warn'; reasons = check.issues; }
@@ -202,7 +233,7 @@ function hasEditedDrafts() {
 function renderOutputs(text, useSavedOutputs = false) {
   assetGrid.innerHTML = '';
   const savedNow = getSavedState();
-  const { doc, outputs } = Infin8Engine.generateAll(text, platforms.map(p => p.kind));
+  const { doc, outputs, notes } = Infin8Engine.generateAll(text, platforms.map(p => p.kind), { link: currentLink() });
   currentDoc = doc;
 
   platforms.forEach((platform, index) => {
@@ -213,6 +244,8 @@ function renderOutputs(text, useSavedOutputs = false) {
 
     node.querySelector('.asset-number').textContent = `0${index + 1}`;
     node.querySelector('.asset-title').textContent = platform.name;
+    const angle = Infin8Engine.ANGLES[platform.kind];
+    node.querySelector('.asset-angle').textContent = angle ? `ANGLE · ${angle.name} — ${angle.purpose}` : '';
 
     if (useSavedOutputs && savedNow.outputs && typeof savedNow.outputs[platform.kind] === 'string') {
       output.value = savedNow.outputs[platform.kind];
@@ -253,6 +286,8 @@ function renderOutputs(text, useSavedOutputs = false) {
       setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     });
 
+    node.querySelector('.share-btn').addEventListener('click', () => openShare(platform, card));
+
     output.addEventListener('input', () => {
       card.dataset.edited = '1';
       refreshStatus(card);
@@ -267,15 +302,15 @@ function renderOutputs(text, useSavedOutputs = false) {
   if (doc.privateNotes.length) skipped.push(`${doc.privateNotes.length} private note${doc.privateNotes.length > 1 ? 's' : ''}/instruction${doc.privateNotes.length > 1 ? 's' : ''}`);
   if (doc.rejected.length) skipped.push(`${doc.rejected.length} fragment${doc.rejected.length > 1 ? 's' : ''} or unclear line${doc.rejected.length > 1 ? 's' : ''}`);
   sourceUsed.textContent = doc.sentences.length
-    ? `Drafts pulled from ${doc.sentences.length} sentences${secCount > 1 ? ` across ${secCount} sections` : ''}${doc.title ? ` · Title: “${doc.title}”` : ''}.${skipped.length ? ` Left out: ${skipped.join(' and ')}.` : ''} Facts and sentences come only from your source — review before posting.`
+    ? `Drafts pulled from ${doc.sentences.length} sentences${secCount > 1 ? ` across ${secCount} sections` : ''}${doc.title ? ` · Title: “${doc.title}”` : ''}.${skipped.length ? ` Left out: ${skipped.join(' and ')}.` : ''}${doc.link ? ' Your link is added where it fits.' : ''}${Object.values(notes || {}).some(n => n.length) ? ' Some cards need more source material — see NEEDS REVIEW.' : ''} Facts and sentences come only from your source — review before posting.`
     : '';
   results.classList.remove('hidden');
 
   if (!useSavedOutputs) {
-    setSavedState({ sourceHash: fingerprint(text) });
+    setSavedState({ sourceHash: sourceFingerprint(text) });
   } else if (!savedNow.sourceHash) {
     // older saved state (before this version): assume drafts match what was saved
-    setSavedState({ sourceHash: fingerprint(savedNow.source || text) });
+    setSavedState({ sourceHash: sourceFingerprint(savedNow.source || text) });
   }
   saveCurrentOutputs();
   updateStale();
@@ -290,6 +325,8 @@ distributeBtn.addEventListener('click', () => {
     return;
   }
 
+  if (!checkLink()) { sourceLink.focus(); return; }
+
   if (hasEditedDrafts() && !confirm('You edited some drafts. DISTRIBUTE ♾️ will replace all 8 with fresh drafts. Continue?')) {
     return;
   }
@@ -302,9 +339,119 @@ distributeBtn.addEventListener('click', () => {
   }, 120);
 });
 
+// ---------- share sheet (ported from the iNFiN8 Puzzle share panel) ----------
+const shareTitle = document.getElementById('shareTitle');
+const shareClose = document.getElementById('shareClose');
+const shareWarn = document.getElementById('shareWarn');
+const sharePreview = document.getElementById('sharePreview');
+const shareActions = document.getElementById('shareActions');
+const shareStatus = document.getElementById('shareStatus');
+const shareHints = document.getElementById('shareHints');
+const shareManual = document.getElementById('shareManual');
+let shareReturnFocus = null;
+let prevOverflow = '';
+
+function shareSay(msg) { shareStatus.textContent = msg; }
+function showManual(text) {
+  shareManual.value = text;
+  shareManual.classList.remove('hidden');
+  shareManual.focus();
+  shareManual.select();
+}
+function closeShare() {
+  if (shareSheet.classList.contains('hidden')) return;
+  shareSheet.classList.add('hidden');
+  document.body.style.overflow = prevOverflow;
+  if (shareReturnFocus) shareReturnFocus.focus();
+}
+shareClose.addEventListener('click', closeShare);
+shareSheet.addEventListener('click', e => { if (e.target === shareSheet) closeShare(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeShare(); });
+
+function openShare(platform, card) {
+  const text = card.querySelector('.asset-output').value.trim();
+  const status = card.querySelector('.status').textContent;
+  const review = card.querySelector('.asset-review').textContent;
+  shareReturnFocus = card.querySelector('.share-btn');
+  shareTitle.textContent = `Share · ${platform.name}`;
+  sharePreview.textContent = text || 'This draft is empty.';
+  shareWarn.textContent = (status === 'READY' || status === 'EDITED') ? '' : `This draft is ${status}.${review ? ' ' + review : ''}`;
+  shareWarn.classList.toggle('hidden', !shareWarn.textContent);
+  shareActions.innerHTML = '';
+  shareHints.innerHTML = '';
+  shareManual.classList.add('hidden');
+  shareSay('');
+
+  const options = Infin8Share.shareOptions(platform.kind, text, { link: currentLink(), title: (currentDoc && currentDoc.title) || 'iNFiN8' });
+  if (text && Infin8Share.canNativeShare()) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'in8-share-native';
+    b.textContent = 'Share…';
+    b.addEventListener('click', async () => {
+      const r = await Infin8Share.nativeShare(platform.name, text);
+      if (r === 'shared') closeShare();
+      else if (r === 'failed') shareSay('Your phone’s share menu didn’t open. Use Copy instead.');
+    });
+    shareActions.appendChild(b);
+  }
+  const hints = new Set();
+  options.forEach(o => {
+    let el;
+    if (o.disabled) {
+      el = document.createElement('button');
+      el.type = 'button';
+      el.disabled = true;
+      el.title = o.reason;
+      hints.add(o.reason);
+    } else {
+      el = document.createElement('a');
+      el.href = o.href;
+      if (/^https?:/.test(o.href)) { el.target = '_blank'; el.rel = 'noopener noreferrer'; }
+      el.addEventListener('click', () => {
+        if (!o.copyFirst) { shareSay(`Opened ${o.label} with your text. Nothing is posted until you tap Post there.`); return; }
+        // copy in the same tap, then the link opens the app/site
+        Infin8Share.copyText(text).then(ok => {
+          if (ok) shareSay(`Copied — paste it into ${o.label} if the box is empty.`);
+          else { shareSay('Couldn’t copy automatically — select the text below and copy it, then paste it in.'); showManual(text); }
+        });
+      });
+      hints.add(`${o.label}: ${o.hint}`);
+    }
+    el.className = 'in8-share-net';
+    el.dataset.target = o.id;
+    el.textContent = o.label;
+    shareActions.appendChild(el);
+  });
+  const copy = document.createElement('button');
+  copy.type = 'button';
+  copy.className = 'in8-share-copy';
+  copy.textContent = 'Copy text';
+  copy.disabled = !text;
+  copy.addEventListener('click', async () => {
+    const ok = await Infin8Share.copyText(text);
+    if (ok) {
+      copy.textContent = 'Copied';
+      shareSay('Copied. Paste it anywhere.');
+      setTimeout(() => { copy.textContent = 'Copy text'; }, 2000);
+    } else {
+      shareSay('Couldn’t copy automatically — select the text below and copy it.');
+      showManual(text);
+    }
+  });
+  shareActions.appendChild(copy);
+  hints.forEach(h => { const li = document.createElement('li'); li.textContent = h; shareHints.appendChild(li); });
+
+  prevOverflow = document.body.style.overflow;
+  document.body.style.overflow = 'hidden';
+  shareSheet.classList.remove('hidden');
+  shareClose.focus();
+}
+
 // ---------- boot ----------
 const initialSaved = getSavedState();
 if (initialSaved.source) source.value = initialSaved.source;
+if (initialSaved.link) { sourceLink.value = initialSaved.link; checkLink(); }
 updateCount();
 if (initialSaved.source && initialSaved.source.trim()) {
   renderOutputs(initialSaved.source, true);
