@@ -424,3 +424,37 @@ footer small{
 .in8-share-manual.hidden{display:none}
 .in8-share-note{margin:.8rem 0 0;font-size:.66rem;color:rgba(245,245,245,.4);text-align:center;line-height:1.4}
 .asset-actions .share-btn{border-color:var(--gold-soft);color:var(--gold)}
+
+/* ---------- v0.5: AI brief handoff (same black & gold, no redesign) ---------- */
+.composer-btns{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
+.ai-block{
+  margin-top:16px;
+  padding-top:16px;
+  border-top:1px solid var(--line);
+}
+.ai-steps{
+  margin:0 0 12px;
+  color:var(--muted);
+  font-size:12px;
+  line-height:1.5;
+}
+.ai-block label span{letter-spacing:.04em;font-weight:500;text-transform:none}
+#aiResponse{
+  min-height:110px;
+  font-size:15px;
+  line-height:1.5;
+  border:1px solid #292929;
+  background:#0b0b0b;
+  border-radius:16px;
+  padding:12px 14px;
+  outline:none;
+  color:var(--text);
+}
+#aiResponse:focus{border-color:var(--gold-soft)}
+.ai-actions{display:flex;justify-content:flex-end;margin-top:10px}
+@media(max-width:720px){
+  .composer-actions{flex-direction:column;align-items:stretch}
+  .composer-btns{flex-direction:column}
+  .composer-btns .primary,.composer-btns .secondary,.ai-actions .secondary{width:100%}
+  .ai-actions{justify-content:stretch}
+}

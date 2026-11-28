@@ -15,6 +15,9 @@ const staleBanner = document.getElementById('staleBanner');
 const sourceLink = document.getElementById('sourceLink');
 const linkError = document.getElementById('linkError');
 const shareSheet = document.getElementById('shareSheet');
+const briefBtn = document.getElementById('briefBtn');
+const aiResponse = document.getElementById('aiResponse');
+const fillBtn = document.getElementById('fillBtn');
 
 const STORE_KEY = 'infin8-content-engine';
 let currentDoc = null; // parsed source the current drafts were made from (for validation)
@@ -120,12 +123,14 @@ sourceLink.addEventListener('input', () => {
 });
 
 function snapshot() {
+  setSavedState({ source: source.value, link: sourceLink.value, aiResponse: aiResponse.value });
   return JSON.parse(JSON.stringify(getSavedState()));
 }
 function restore(snap) {
   localStorage.setItem(STORE_KEY, JSON.stringify(snap));
   source.value = snap.source || '';
   sourceLink.value = snap.link || '';
+  aiResponse.value = snap.aiResponse || '';
   checkLink();
   updateCount();
   if (snap.outputs && Object.keys(snap.outputs).length && snap.source) {
@@ -137,11 +142,12 @@ function restore(snap) {
 }
 
 clearBtn.addEventListener('click', () => {
-  const hasAnything = source.value.trim() || !results.classList.contains('hidden');
+  const hasAnything = source.value.trim() || aiResponse.value.trim() || !results.classList.contains('hidden');
   if (!hasAnything) { source.focus(); return; }
   const snap = snapshot();
   source.value = '';
   sourceLink.value = '';
+  aiResponse.value = '';
   checkLink();
   localStorage.removeItem(STORE_KEY);
   assetGrid.innerHTML = '';
@@ -165,7 +171,7 @@ replaceBtn.addEventListener('click', async () => {
     updateCount();
     setSavedState({ source: source.value });
     updateStale();
-    showNotice(`Replaced with ${pasted.length.toLocaleString()} characters from your clipboard. Tap DISTRIBUTE ♾️ when ready.`,
+    showNotice(`Replaced with ${pasted.length.toLocaleString()} characters from your clipboard. Tap COPY AI BRIEF or GENERATE · OFFLINE when ready.`,
       before.trim() ? 'UNDO' : null, before.trim() ? () => restore(snap) : null);
     source.scrollTop = 0;
   } else {
@@ -191,9 +197,10 @@ function refreshStatus(card) {
   count.textContent = limit ? `${len.toLocaleString()} / ${limit.toLocaleString()} characters` : `${len.toLocaleString()} characters`;
   const review = card.querySelector('.asset-review');
   const edited = card.dataset.edited === '1';
+  const ai = card.dataset.origin === 'ai';
   // READY only when the draft passes every quality check (coherence, source fidelity,
   // platform fit, limits, no private notes, no placeholders) — not just because it exists.
-  const check = Infin8Engine.validate(kind, output.value, currentDoc, { edited });
+  const check = Infin8Engine.validate(kind, output.value, currentDoc, { edited, ai });
   let label = 'READY';
   let cls = '';
   let reasons = [];
@@ -230,10 +237,22 @@ function hasEditedDrafts() {
   return Array.from(document.querySelectorAll('.asset')).some(c => c.dataset.edited === '1');
 }
 
-function renderOutputs(text, useSavedOutputs = false) {
+function renderOutputs(text, useSavedOutputs = false, opts) {
+  opts = opts || {};
   assetGrid.innerHTML = '';
   const savedNow = getSavedState();
-  const { doc, outputs, notes } = Infin8Engine.generateAll(text, platforms.map(p => p.kind), { link: currentLink() });
+  const origin = opts.origin || (useSavedOutputs && savedNow.draftOrigin) || 'offline';
+  let doc, outputs, notes;
+  if (opts.ready) {
+    doc = opts.ready.doc;
+    outputs = opts.ready.outputs;
+    notes = opts.ready.notes || {};
+  } else {
+    const generated = Infin8Engine.generateAll(text, platforms.map(p => p.kind), { link: currentLink() });
+    doc = generated.doc;
+    outputs = generated.outputs;
+    notes = generated.notes;
+  }
   currentDoc = doc;
 
   platforms.forEach((platform, index) => {
@@ -250,8 +269,10 @@ function renderOutputs(text, useSavedOutputs = false) {
     if (useSavedOutputs && savedNow.outputs && typeof savedNow.outputs[platform.kind] === 'string') {
       output.value = savedNow.outputs[platform.kind];
       if (savedNow.edited && savedNow.edited[platform.kind]) card.dataset.edited = '1';
+      card.dataset.origin = savedNow.draftOrigin || origin;
     } else {
-      output.value = outputs[platform.kind];
+      output.value = outputs[platform.kind] || '';
+      card.dataset.origin = origin;
     }
 
     node.querySelector('.copy-btn').addEventListener('click', async e => {
@@ -301,16 +322,22 @@ function renderOutputs(text, useSavedOutputs = false) {
   const skipped = [];
   if (doc.privateNotes.length) skipped.push(`${doc.privateNotes.length} private note${doc.privateNotes.length > 1 ? 's' : ''}/instruction${doc.privateNotes.length > 1 ? 's' : ''}`);
   if (doc.rejected.length) skipped.push(`${doc.rejected.length} fragment${doc.rejected.length > 1 ? 's' : ''} or unclear line${doc.rejected.length > 1 ? 's' : ''}`);
-  sourceUsed.textContent = doc.sentences.length
-    ? `Drafts pulled from ${doc.sentences.length} sentences${secCount > 1 ? ` across ${secCount} sections` : ''}${doc.title ? ` · Title: “${doc.title}”` : ''}.${skipped.length ? ` Left out: ${skipped.join(' and ')}.` : ''}${doc.link ? ' Your link is added where it fits.' : ''}${Object.values(notes || {}).some(n => n.length) ? ' Some cards need more source material — see NEEDS REVIEW.' : ''} Facts and sentences come only from your source — review before posting.`
-    : '';
+  if (origin === 'ai') {
+    const leftover = opts.leftover ? ' Some leftover text from the reply was kept for review — see the notice and NEEDS REVIEW.' : '';
+    const review = Object.values(notes || {}).some(n => n.length) ? ' Some cards need a closer look — see NEEDS REVIEW.' : '';
+    sourceUsed.textContent = `Cards filled from the pasted AI response${doc.title ? ` · Title: “${doc.title}”` : ''}.${doc.link ? ' Your link should appear on the platforms that support it.' : ''} Review each card before posting.${review}${leftover} Offline extraction is still available via GENERATE · OFFLINE.`;
+  } else {
+    sourceUsed.textContent = doc.sentences.length
+      ? `Drafts pulled from ${doc.sentences.length} sentences${secCount > 1 ? ` across ${secCount} sections` : ''}${doc.title ? ` · Title: “${doc.title}”` : ''}.${skipped.length ? ` Left out: ${skipped.join(' and ')}.` : ''}${doc.link ? ' Your link is added where it fits.' : ''}${Object.values(notes || {}).some(n => n.length) ? ' Some cards need more source material — see NEEDS REVIEW.' : ''} Facts and sentences come only from your source — review before posting.`
+      : '';
+  }
   results.classList.remove('hidden');
 
   if (!useSavedOutputs) {
-    setSavedState({ sourceHash: sourceFingerprint(text) });
+    setSavedState({ sourceHash: sourceFingerprint(text), draftOrigin: origin });
   } else if (!savedNow.sourceHash) {
     // older saved state (before this version): assume drafts match what was saved
-    setSavedState({ sourceHash: sourceFingerprint(savedNow.source || text) });
+    setSavedState({ sourceHash: sourceFingerprint(savedNow.source || text), draftOrigin: savedNow.draftOrigin || origin });
   }
   saveCurrentOutputs();
   updateStale();
@@ -327,16 +354,90 @@ distributeBtn.addEventListener('click', () => {
 
   if (!checkLink()) { sourceLink.focus(); return; }
 
-  if (hasEditedDrafts() && !confirm('You edited some drafts. DISTRIBUTE ♾️ will replace all 8 with fresh drafts. Continue?')) {
+  if (hasEditedDrafts() && !confirm('You edited some drafts. GENERATE · OFFLINE will replace all 8 with extracted drafts. Continue?')) {
     return;
   }
 
-  renderOutputs(text, false);
+  renderOutputs(text, false, { origin: 'offline' });
   hideNotice();
 
   setTimeout(() => {
     results.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }, 120);
+});
+
+briefBtn.addEventListener('click', async () => {
+  const text = source.value.trim();
+  if (!text) {
+    source.focus();
+    source.placeholder = 'Paste your article first, then copy the AI brief…';
+    return;
+  }
+  if (!checkLink()) { sourceLink.focus(); return; }
+  const brief = Infin8Brief.buildBrief(text, { link: currentLink() });
+  const ok = await Infin8Share.copyText(brief);
+  if (ok) showNotice('AI brief copied. Paste it into Grok or ChatGPT, then paste the whole reply below and tap FILL CARDS.', '', null, 9000);
+  else {
+    aiResponse.value = brief;
+    aiResponse.focus();
+    aiResponse.select();
+    showNotice('Couldn’t copy automatically — the brief is selected below. Copy it, paste it into Grok or ChatGPT, then paste the reply back here.', '', null, 10000);
+  }
+});
+
+function fillFromPaste(raw) {
+  const text = source.value.trim();
+  const reply = String(raw || aiResponse.value || '').trim();
+  if (!text) {
+    source.focus();
+    source.placeholder = 'Paste the original article here first, then paste the AI reply below…';
+    return false;
+  }
+  if (!reply) {
+    aiResponse.focus();
+    return false;
+  }
+  if (!checkLink()) { sourceLink.focus(); return false; }
+  if (!Infin8Brief.looksLikeResponse(reply)) {
+    showNotice('That paste doesn’t look like an AI response in the expected format. Check that it includes the ===X=== … ===END=== sections, or use GENERATE · OFFLINE.');
+    return false;
+  }
+  if (hasEditedDrafts() && !confirm('You edited some drafts. FILL CARDS will replace all 8 with the pasted AI response. Continue?')) {
+    return false;
+  }
+  const result = Infin8Brief.applyResponse(reply, text, { link: currentLink() });
+  renderOutputs(text, false, { origin: 'ai', ready: result, leftover: result.leftover });
+  if (result.leftover) {
+    const preview = result.leftover.length > 160 ? result.leftover.slice(0, 160).trim() + '…' : result.leftover;
+    showNotice('Cards filled. Some leftover text from the reply was kept for review: “' + preview.replace(/\s+/g, ' ') + '”', '', null, 12000);
+  } else {
+    const flagged = platforms.filter(p => result.checks[p.kind] && !result.checks[p.kind].ok).length;
+    showNotice(flagged ? ('Cards filled from the AI response. ' + flagged + ' card' + (flagged > 1 ? 's' : '') + ' need review before posting.') : 'Cards filled from the AI response. Review each one before posting.', '', null, 8000);
+  }
+  setTimeout(() => { results.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 120);
+  return true;
+}
+
+fillBtn.addEventListener('click', () => fillFromPaste(aiResponse.value));
+
+aiResponse.addEventListener('paste', () => {
+  setTimeout(() => {
+    if (Infin8Brief.looksLikeResponse(aiResponse.value)) fillFromPaste(aiResponse.value);
+  }, 0);
+});
+
+source.addEventListener('paste', e => {
+  const clip = e.clipboardData && e.clipboardData.getData('text');
+  if (!clip || !Infin8Brief.looksLikeResponse(clip)) return;
+  e.preventDefault();
+  aiResponse.value = clip;
+  showNotice('That looks like an AI response, not an article. It’s in the paste box — tap FILL CARDS, or it will fill automatically.', '', null, 8000);
+  aiResponse.focus();
+  if (source.value.trim()) fillFromPaste(clip);
+});
+
+aiResponse.addEventListener('input', () => {
+  setSavedState({ aiResponse: aiResponse.value });
 });
 
 // ---------- share sheet (ported from the iNFiN8 Puzzle share panel) ----------
@@ -452,7 +553,8 @@ function openShare(platform, card) {
 const initialSaved = getSavedState();
 if (initialSaved.source) source.value = initialSaved.source;
 if (initialSaved.link) { sourceLink.value = initialSaved.link; checkLink(); }
+if (initialSaved.aiResponse) aiResponse.value = initialSaved.aiResponse;
 updateCount();
-if (initialSaved.source && initialSaved.source.trim()) {
+if (initialSaved.source && initialSaved.source.trim() && initialSaved.outputs) {
   renderOutputs(initialSaved.source, true);
 }

@@ -40,7 +40,18 @@
       </div>
       <div class="composer-actions">
         <span id="sourceCount" class="muted">0 characters</span>
-        <button id="distributeBtn" class="primary" type="button">DISTRIBUTE ♾️</button>
+        <div class="composer-btns">
+          <button id="briefBtn" class="secondary" type="button">COPY AI BRIEF</button>
+          <button id="distributeBtn" class="primary" type="button">GENERATE · OFFLINE</button>
+        </div>
+      </div>
+      <div class="ai-block">
+        <p class="ai-steps">1. COPY AI BRIEF &nbsp; 2. Paste it into Grok or ChatGPT &nbsp; 3. Paste the whole reply below &nbsp; 4. FILL CARDS</p>
+        <label for="aiResponse">PASTE AI RESPONSE <span>(from Grok or ChatGPT)</span></label>
+        <textarea id="aiResponse" placeholder="Paste the AI’s entire response here…"></textarea>
+        <div class="ai-actions">
+          <button id="fillBtn" class="secondary" type="button">FILL CARDS</button>
+        </div>
       </div>
     </section>
 
@@ -58,7 +69,7 @@
       </div>
       <p id="sourceUsed" class="source-used muted"></p>
       <div id="staleBanner" class="stale-banner hidden" role="status">
-        Source changed since these drafts were made. Tap <strong>DISTRIBUTE ♾️</strong> to refresh them.
+        Source changed since these drafts were made. Tap <strong>GENERATE · OFFLINE</strong> or paste a new AI response to refresh them.
       </div>
 
       <div id="assetGrid" class="asset-grid"></div>
@@ -112,6 +123,7 @@
   </div>
 
   <script src="engine.js"></script>
+  <script src="brief.js"></script>
   <script src="share.js"></script>
   <script src="app.js"></script>
 </body>

@@ -1,11 +1,11 @@
-# iNFiN8 Content Engine — V0.4 (preview: editorial angles + share)
+# iNFiN8 Content Engine — V0.5 (preview: AI brief handoff + offline extraction)
 
 **Create Once. Distribute iNFiN8. ♾️**
 
-Static app for GitHub Pages. No AI, no paid services, no API keys, no network calls.
+Static app for GitHub Pages. No paid services, no API keys, no automatic network calls. The page never calls Grok or ChatGPT for you — you can copy an AI brief out and paste the reply back in. Offline extraction still works with no AI.
 
 ## What it does
-- Paste one source → **DISTRIBUTE ♾️** → 8 platform drafts (X, LinkedIn, Instagram, Facebook, TikTok/Reels, Substack Note, Story, CTA)
+- Paste one source → **COPY AI BRIEF** (then paste the AI reply to **FILL CARDS**) or **GENERATE · OFFLINE** → 8 platform drafts (X, LinkedIn, Instagram, Facebook, TikTok/Reels, Substack Note, Story, CTA)
 - **CLEAR ALL** (with Undo) and **REPLACE CONTENT** (pastes from clipboard, or empties the field for one paste on mobile)
 - Edit, Copy, Export (.txt) each draft; everything saves locally in the browser
 - Per-draft character count vs. platform limit; READY only when the draft passes quality checks, otherwise NEEDS REVIEW (with the reason); EDITED / OUT OF DATE / TOO LONG / EMPTY
@@ -35,3 +35,15 @@ The time-saved figure is a labelled rough estimate (≈5 min per hand-written dr
 
 ## Tests
 `node tests/engine.test.js` and `node tests/share.test.js`
+
+
+## AI brief handoff (optional)
+
+1. Paste your article (and optional original link).
+2. Tap **COPY AI BRIEF** — the complete brief is copied to your clipboard.
+3. Paste it into Grok or ChatGPT and copy the entire reply.
+4. Paste the reply into **PASTE AI RESPONSE** and tap **FILL CARDS** (or let it fill on paste). The eight platform cards are populated and validated (READY / NEEDS REVIEW). Edit, copy, export and share work as before.
+
+**GENERATE · OFFLINE** is the existing extraction engine. It still works, with no AI, no network and no API keys. The AI path never calls a model from this page — you paste the brief out and the reply back in.
+
+The expected reply format uses plain delimiters: `===X===` … `===END===` (and the same for LINKEDIN, INSTAGRAM, FACEBOOK, REELS, SUBSTACK, STORY, CTA). The parser tolerates markdown fences, bold headers, smart quotes and a little chatter around the posts.

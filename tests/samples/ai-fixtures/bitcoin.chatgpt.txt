@@ -1,0 +1,108 @@
+Of course. Here are the eight platform drafts, formatted exactly as requested:
+
+```text
+**===X===**
+You can’t text somebody $50,000 of gold. You can send Bitcoin. That’s one reason a popular thesis is: gold for the internet generation.
+
+Full article: https://x.com/DJAlevy8/status/2118752117414342960
+**===END===**
+
+
+**===LINKEDIN===**
+Bitcoin Explained To An Adolescent
+
+Before Bitcoin, digital things were easy to copy. Bitcoin is essentially the first successful attempt at creating a scarce digital object that doesn’t require a central company to exist.
+
+The supply is capped at 21 million. Approximately every four years, the amount of new Bitcoin miners receive gets cut in half. That design is part of what makes the scarcity real.
+
+Understanding that experiment while you’re 19 is worth the time. Learn the system before you speculate.
+
+Read the full article: https://x.com/DJAlevy8/status/2118752117414342960
+**===END===**
+
+
+**===INSTAGRAM===**
+Your seed phrase is effectively your wallet.
+
+A Bitcoin wallet doesn’t really “hold Bitcoin” the way a purse holds cash. Your Bitcoin stays recorded on the blockchain. The wallet is the access system — the keys that prove you have permission to move it.
+
+Never share that phrase. Ever.
+
+#Bitcoin
+**===END===**
+
+
+**===FACEBOOK===**
+A Bitcoin isn’t a physical coin. It’s a record of ownership on a giant public database — the blockchain. Imagine one gigantic shared spreadsheet, with millions of computers holding a copy.
+
+Whoever controls the private key controls the Bitcoin. Not whose name is on an account. The key.
+
+If that clicks, the rest of the system starts to make sense.
+
+Why does money need a middleman?
+
+The rest of the story: https://x.com/DJAlevy8/status/2118752117414342960
+**===END===**
+
+
+**===REELS===**
+HOOK (0–3s):
+A Bitcoin wallet doesn’t really “hold Bitcoin” the way your purse holds cash.
+
+ON-SCREEN TEXT:
+Bitcoin Explained To An Adolescent
+
+SCRIPT:
+Your Bitcoin remains recorded on the blockchain. Your wallet manages the keys that prove you have permission to move it.
+Bitcoin uses energy and computation instead of trusting one central company to keep the ledger honest.
+Maximum supply: 21 million BTC.
+
+CLOSE:
+Your generation is watching money itself become technology.
+
+≈ 20s spoken at a normal pace (rough estimate)
+**===END===**
+
+
+**===SUBSTACK===**
+If your Bitcoin is sitting on an exchange and the exchange controls the private keys, you’re trusting that company to protect it.
+
+When you move it into your own wallet, you control the keys. That removes the company risk. It also means there is no “forgot my password” department. You are responsible for security.
+
+Bitcoin may become an important global asset — or it may fall short of that vision. That’s why you learn first.
+
+Read it here: https://x.com/DJAlevy8/status/2118752117414342960
+**===END===**
+
+
+**===STORY===**
+SLIDE 1
+What if people could send money directly to each other without a bank approving it?
+
+SLIDE 2
+Bitcoin is internet-native money.
+
+SLIDE 3
+There will never be more than 21 million.
+
+SLIDE 4
+Thousands of computers around the world verify transactions.
+
+SLIDE 5
+You can start learning with a very small amount.
+
+SLIDE 6
+Link: https://x.com/DJAlevy8/status/2118752117414342960
+**===END===**
+
+
+**===CTA===**
+Learn before you speculate. Bitcoin rewards curiosity. Crypto punishes carelessness.
+
+How important will Bitcoin be 10, 20 or 30 years from now?
+
+Read the full breakdown: https://x.com/DJAlevy8/status/2118752117414342960
+**===END===**
+```
+
+Hope this helps! Let me know if you want a tighter X version.

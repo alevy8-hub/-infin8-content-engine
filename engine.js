@@ -1168,7 +1168,7 @@
     lines.forEach((line, li) => {
       if (LABEL_RX.test(line) || RUNTIME_RX.test(line)) return;
       if (/^(?:#[A-Za-z0-9_]+\s*)+$/.test(line)) {
-        if (!opts.edited) line.match(/#[A-Za-z0-9_]+/g).forEach(tag => { if (!doc.sourceKey.includes(' ' + tag.slice(1).toLowerCase())) add(`Hashtag not from source: ${tag}`); });
+        if (!opts.edited && !opts.ai) line.match(/#[A-Za-z0-9_]+/g).forEach(tag => { if (!doc.sourceKey.includes(' ' + tag.slice(1).toLowerCase())) add(`Hashtag not from source: ${tag}`); });
         return;
       }
       const body = line.replace(/^(?:→|•|-|\d+\.)\s*/, '');
@@ -1184,9 +1184,13 @@
         const k = keyOf(s);
         if (k.split(' ').length > 3) { if (seen.has(k)) add('Repeats a sentence'); seen.add(k); }
         sentenceIssues(s).filter(r => !(safetyFollow && r === 'private note or instruction')).forEach(reason => add(`Unclear sentence (${reason}): “${shorten(s, 70)}”`));
-        if (!opts.edited) {
+        if (!opts.edited && !opts.ai) {
           if (!doc.sourceKey.includes(' ' + k + ' ')) add(`Not found in source: “${shorten(s, 70)}”`);
           (s.match(/\d[\d,.]*\d|\d/g) || []).forEach(n => { if (!doc.sourceKey.includes(keyOf(n))) add(`Number not in source: ${n}`); });
+        } else if (opts.ai && !opts.edited) {
+          (s.match(/\d[\d,.]*\d|\d/g) || []).forEach(n => {
+            if (doc.sourceKey && !doc.sourceKey.includes(keyOf(n))) add('check this fact: ' + n);
+          });
         }
       });
     });
