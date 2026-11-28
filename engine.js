@@ -656,7 +656,10 @@
       !(doc.setupKeys && doc.setupKeys.has(u.keys[u.keys.length - 1]) && u.sents.length === 1));
     const rank = u => u.score * (pref ? pref(u) : 1) * (GENERIC_RX.test(u.text) ? 0.4 : 1) * (u.sents[0].firstInPara ? 1.05 : 1) *
       (/^the way\b/i.test(u.text) || DANGLING_COLON_RX.test(u.sents[0].text) ? 0.3 : 1) * (/^(?:later|then|after that|eventually)\b/i.test(u.text) ? 0.6 : 1) *
-      (/^(?:the )?(?:most important|first|second|third|last|next|other|same) one\b/i.test(u.text) ? 0.3 : 1);
+      (/^(?:the )?(?:most important|first|second|third|last|next|other|same) one\b/i.test(u.text) ? 0.3 : 1) *
+      (CONTRAST_RX.test(u.sents[0].text) ? 1.15 : 1) *
+      (/^(?:i can|i would|there is|there are)\b/i.test(u.sents[0].text) ? 0.75 : 1) *
+      (wordCount(u.sents[0].text) >= 6 && wordCount(u.sents[0].text) <= 18 ? 1.1 : 1);
     const best = pool.sort((a, b) => rank(b) - rank(a))[0];
     if (best) return best;
     // nothing ideal left: a list item or a hedged line still makes an honest opening
@@ -803,7 +806,9 @@
     /^Save this for later\. ♾️$/, /^Questions about [^?]{1,60}\?$/, /^Drop them in the comments\.$/,
     /^Questions\?$/, /^Want the full breakdown(?: of [^?]{1,120})?\?$/, /^Read it here: (?:\S+|\[ADD LINK\])$/, /^Read the full piece: \S+$/,
     /^Link: \S+$/, /^Drop your answer in the comments\.$/, /^Read the full breakdown: (?:\S+|\[ADD LINK\])$/,
-    /^Full article: \S+$/, /^Read the full article: \S+$/
+    /^Full article: \S+$/, /^Read the full article: \S+$/,
+    /^The rest of the story: (?:\S+|\[ADD LINK\])$/,
+    /^(?:The rest(?: of (?:the (?:thought|story|reflection|lesson)|that thought))? is in the article|The full lesson is in the article|Continue in the article|Start with the article)\.$/
   ];
   const LABEL_RX = /^(?:HOOK \(0–3s\):|ON-SCREEN TEXT:|SCRIPT:|CLOSE:|SLIDE \d+|Key points:)$/;
   const RUNTIME_RX = /^≈ \d+s spoken at a normal pace \(rough estimate\)$/;
@@ -815,6 +820,52 @@
     return /^https?:\/\/[^\s<>"']+\.[^\s<>"']+$/i.test(s) ? s : '';
   }
   function linkOf(doc) { return doc.link || doc.urls[0] || ''; }
+
+  // Subtle, platform-specific invitations. Prefer a line or question from the article, or a link
+  // the author actually provided. A short framed close is used only when those are missing — no
+  // facts, no comments-bait, no forced "Save this for later." Each platform gets a distinct wording.
+  const BAIT_RX = /\b(?:drop (?:your answer|them|it|a comment) in the comments|let me know in the comments|comment below|smash (?:that )?like|double[- ]tap|link in bio|follow for more|like and share|share if you (?:agree|think)|what(?:['’]s| is) your take\?|what do you think\?)\b/i;
+  const LINK_INVITE = {
+    x: l => `Full article: ${l}`,
+    linkedin: l => `Read the full article: ${l}`,
+    instagram: null,
+    facebook: l => `The rest of the story: ${l}`,
+    reels: null,
+    substack: l => `Read it here: ${l}`,
+    story: l => `Link: ${l}`,
+    cta: l => `Read the full breakdown: ${l}`
+  };
+  const FRAMED_INVITE = {
+    x: 'The rest is in the article.',
+    linkedin: 'The full lesson is in the article.',
+    instagram: 'The rest of the thought is in the article.',
+    facebook: 'The rest of the story is in the article.',
+    reels: 'The rest of that thought is in the article.',
+    substack: 'The rest of the reflection is in the article.',
+    story: 'Continue in the article.',
+    cta: 'Start with the article.'
+  };
+  const LINK_INVITE_RX = /^(?:Full article|Read the full article|Read it here|Read the full piece|Read the full breakdown|The rest of the story|Link): (?:\S+|\[ADD LINK\])$/;
+  const FRAMED_INVITE_RX = /^(?:The rest(?: of (?:the (?:thought|story|reflection|lesson)|that thought))? is in the article|The full lesson is in the article|Continue in the article|Start with the article)\.$/;
+  function isLinkInvite(s) { return LINK_INVITE_RX.test(collapse(s)); }
+  function isFramedInvite(s) { return FRAMED_INVITE_RX.test(collapse(s)); }
+  function isInvitational(s) {
+    const t = collapse(s);
+    if (!t) return false;
+    if (isLinkInvite(t) || isFramedInvite(t)) return true;
+    if (/\?["”’)]*$/.test(t)) return true;
+    if ((CTA_RX.test(t) && !CTA_NEGATED.test(t)) || INVITE_RX.test(t)) return true;
+    if (REFLECT_RX.test(t) && /^(?:sometimes|maybe|perhaps|that is|this is why|i (?:want|do not|don['’]t)|remember|worth)\b/i.test(t)) return true;
+    return false;
+  }
+  function linkLine(kind, doc) {
+    const fn = LINK_INVITE[kind];
+    const link = linkOf(doc);
+    return (fn && link) ? fn(link) : '';
+  }
+  function setShape(doc, hook, value, cta, framed) {
+    doc._shape = { hook: collapse(hook || ''), value: String(value || '').trim(), cta: collapse(cta || ''), framed: (framed || []).filter(Boolean) };
+  }
 
   // ---------- platform drafts ----------
   function generate(kind, raw) {
@@ -831,6 +882,7 @@
     // a proper noun the source itself capitalises mid-sentence (e.g. "Bitcoin"), else no topic
     const topic = (doc.keywords || []).find(k => /^[A-Z]/.test((doc.casing || {})[k.toLowerCase()] || '')) || '';
     const opened = u => { if (u && doc.openerKeys) doc.openerKeys.add(u.keys[0]); };
+    doc._shape = { hook: '', value: '', cta: '', framed: [] };
 
     switch (kind) {
       case 'x': {
@@ -846,9 +898,15 @@
         const single = base.filter(u => wordCount(u.text) >= 6).sort((a, b) => b.score * sharp(b) - a.score * sharp(a))[0];
         const t = punchy || single;
         if (t) { parts.push(P(t.text)); mark(t, used); opened(t); }
-        if (linkLine) parts.push(P(linkLine));
-        if (t && tags[0] && !linkLine) parts.push(P(tags[0], true));
-        return fitParts(parts, LIMITS.x);
+        let cta = '';
+        const framed = [];
+        if (linkLine) { parts.push(P(linkLine)); cta = linkLine; }
+        else if (t) { parts.push(P(FRAMED_INVITE.x, true)); framed.push(FRAMED_INVITE.x); cta = FRAMED_INVITE.x; }
+        if (t && tags[0] && !linkLine && !cta) parts.push(P(tags[0], true));
+        const text = fitParts(parts, LIMITS.x);
+        if (cta && !text.includes(cta)) { cta = ''; framed.length = 0; }
+        setShape(doc, t ? t.sents[0].text : '', t ? t.text : '', cta, framed);
+        return text;
       }
       case 'linkedin': {
         // ANGLE — the lesson: the main point up front, key points from the beginning/middle/end, the author's conclusion
@@ -865,9 +923,15 @@
         if (pts.length >= 2) parts.push(P('Key points:\n\n' + pts.map(p => `→ ${p.text}`).join('\n\n')));
         else pts.forEach(p => parts.push(P(p.text)));
         if (end) parts.push(P(end.text));
-        if (q) parts.push(P(q));
-        if (link) parts.push(P(`Read the full article: ${link}`));
+        const framed = [];
+        let cta = '';
+        if (q) { parts.push(P(q)); cta = q; }
+        const liLink = linkLine('linkedin', doc);
+        if (liLink) { parts.push(P(liLink)); cta = cta ? (cta + '\n\n' + liLink) : liLink; }
+        else if (!cta && (lead || pts.length || end)) { parts.push(P(FRAMED_INVITE.linkedin)); framed.push(FRAMED_INVITE.linkedin); cta = FRAMED_INVITE.linkedin; }
         if (tags.length) parts.push(P(tags.slice(0, 3).join(' '), true));
+        const liVal = [pts.length ? pts.map(p => p.text).join('\n') : '', end ? end.text : ''].filter(Boolean).join('\n\n') || (lead ? lead.text : '');
+        setShape(doc, lead ? lead.sents[0].text : (title || ''), liVal, cta, framed);
         return fitParts(parts, LIMITS.linkedin);
       }
       case 'instagram': {
@@ -882,9 +946,16 @@
         const pts = acrossArticle(doc, used, 3, { maxWords: 28, prefer: u => (u.list ? 1.6 : 1) * (IMPERATIVE_RX.test(u.text) ? 1.4 : 1) * (u.spec ? 0.5 : 1) * (u.words <= 18 ? 1.2 : 1) });
         pts.forEach(p => parts.push(P(`• ${p.text}`)));
         const end = takeawayUnits(doc, used, 3, { maxChars: 180 }).filter(u => u.words >= 6).pop();
-        if (end) { parts.push(P(end.text)); mark(end, used); }
-        if (parts.length) parts.push(P('Save this for later. ♾️', true));
+        const framed = [];
+        let cta = '';
+        if (end) { parts.push(P(end.text)); mark(end, used); cta = end.text; } // prefer the article's own closing line
+        else if (parts.length) { parts.push(P(FRAMED_INVITE.instagram)); framed.push(FRAMED_INVITE.instagram); cta = FRAMED_INVITE.instagram; }
         if (parts.length && tags.length) parts.push(P(tags.join(' '), true));
+        const igValParts = [];
+        if (h && h.sents.length > 1) igValParts.push(h.sents.slice(1).map(s => s.text).join(' '));
+        if (pts.length) igValParts.push(pts.map(p => p.text).join('\n'));
+        if (end && cta !== end.text) igValParts.push(end.text);
+        setShape(doc, h ? h.sents[0].text : '', igValParts.join('\n') || (h ? h.text : ''), cta, framed);
         return fitParts(parts, LIMITS.instagram);
       }
       case 'facebook': {
@@ -913,8 +984,15 @@
         if (h) parts.push(P(h.text)); else if (title) parts.push(P(title));
         if (explain.length) parts.push(P(explain.map(u => u.text).join(' ')));
         if (end) parts.push(P(end.text));
-        if (link) parts.push(P(`Full article: ${link}`));
-        if (q) parts.push(P(q));
+        const framed = [];
+        let cta = '';
+        const fbLink = linkLine('facebook', doc);
+        if (fbLink) parts.push(P(fbLink));
+        if (q) { parts.push(P(q)); cta = q; }
+        if (fbLink) cta = cta ? (cta + '\n\n' + fbLink) : fbLink;
+        else if (!cta && (h || explain.length || end)) { parts.push(P(FRAMED_INVITE.facebook)); framed.push(FRAMED_INVITE.facebook); cta = FRAMED_INVITE.facebook; }
+        const fbVal = [explain.map(u => u.text).join(' '), end ? end.text : ''].filter(Boolean).join('\n\n') || (h ? h.text : '');
+        setShape(doc, h ? h.sents[0].text : (title || ''), fbVal, cta, framed);
         return fitParts(parts, LIMITS.facebook);
       }
       case 'reels': {
@@ -937,12 +1015,20 @@
         if (close) mark(close, used);
         else if (beats.length > 1) close = beats.pop();          // land on the last beat instead of trailing off
         beats.forEach(b => { lines.push(b.text); spoken.push(b.text); });
+        const framed = [];
+        let cta = '';
+        // prefer the article's own closing line; don't spend a scarce source question on the close
+        if (close) { cta = close.text; }
+        else if (h || beats.length) { cta = FRAMED_INVITE.reels; framed.push(FRAMED_INVITE.reels); }
         if (lines[lines.length - 1] === 'SCRIPT:') { lines.pop(); if (lines[lines.length - 1] === '') lines.pop(); }
-        if (close) { lines.push('', 'CLOSE:', close.text); spoken.push(close.text); }
-        if (!spoken.length) return '';
+        if (cta) { lines.push('', 'CLOSE:', cta); spoken.push(cta); }
+        if (!spoken.length) { setShape(doc, '', '', '', []); return ''; }
         const secs = Math.round(wordCount(spoken.join(' ')) / 2.5); // ~150 spoken words per minute
         lines.push('', `≈ ${secs}s spoken at a normal pace (rough estimate)`);
-        return lines.join('\n').trim();
+        const reelsText = lines.join('\n').trim();
+        const scriptVal = (reelsText.split('SCRIPT:\n')[1] || '').split(/\n\nCLOSE:/)[0].trim();
+        setShape(doc, h ? h.sents[0].text : '', scriptVal, cta, framed);
+        return reelsText;
       }
       case 'substack': {
         // ANGLE — the reflection: the author's most personal, considered thought, the line that grounds it, a closing reflection
@@ -957,9 +1043,17 @@
         }
         const end = takeawayUnits(doc, used, 1, { reflective: true }).filter(u => u.words >= 8)[0] || takeawayUnits(doc, used, 2, { reflective: true }).filter(u => u.words >= 8)[0];
         if (end) { parts.push(P(end.text)); mark(end, used); }
-        if (link && parts.length) parts.push(P(`Read it here: ${link}`));
+        const framed = [];
+        let cta = '';
+        const ssLink = linkLine('substack', doc);
+        if (ssLink && parts.length) { parts.push(P(ssLink)); cta = ssLink; }
+        else if (end) cta = end.text; // the article's own closing reflection is the invitation
+        else if (parts.length) { parts.push(P(FRAMED_INVITE.substack)); framed.push(FRAMED_INVITE.substack); cta = FRAMED_INVITE.substack; }
         let text = fitParts(parts, SOFT.substack);
         if (text.length > SOFT.substack) text = fitParts(parts, LIMITS.substack);
+        if (cta && !text.includes(cta.split('\n')[0])) { cta = end ? end.text : ''; framed.length = 0; }
+        const ssVal = [insight ? insight.text : '', end ? end.text : ''].filter(Boolean).join('\n\n') || (insight ? insight.text : '');
+        setShape(doc, insight ? insight.sents[0].text : '', ssVal, cta, framed);
         return text;
       }
       case 'story': {
@@ -1003,7 +1097,18 @@
         const slides = [];
         if (!hookFits && title) slides.push(title);
         units.forEach(u => { if (slides.length + u.sents.length <= 6) u.sents.forEach(x => slides.push(x.text)); });
-        if (link && slides.length) slides.push(`Link: ${link}`);
+        const framed = [];
+        let cta = '';
+        const stLink = linkLine('story', doc);
+        if (stLink && slides.length) { slides.push(stLink); cta = stLink; }
+        else if (slides.length) {
+          const last = slides[slides.length - 1];
+          if (isInvitational(last) || REFLECT_RX.test(last)) cta = last;
+          else if (slides.length < 6) { slides.push(FRAMED_INVITE.story); framed.push(FRAMED_INVITE.story); cta = FRAMED_INVITE.story; }
+          else cta = last;
+        }
+        const mid = (cta && slides[slides.length - 1] === cta) ? slides.slice(1, -1) : slides.slice(1);
+        setShape(doc, slides[0] || '', mid.join('\n'), cta, framed);
         return slides.map((s, i) => `SLIDE ${i + 1}\n${s}`).join('\n\n');
       }
       case 'cta': {
@@ -1019,15 +1124,17 @@
             .sort((a, b) => (b.list - a.list) || (b.score - a.score))[0];
           if (invite) { lines.push(invite.text); mark(invite, used); }
           const q = sourceQuestion(doc, used, 'last');
-          if (q) lines.push(`${q} Drop your answer in the comments.`);
-          else if (topic) lines.push(`Questions about ${topic}? Drop them in the comments.`);
-          if (lines.length || !link) lines.push(`Read the full breakdown: ${link || '[ADD LINK]'}`);
-          else lines.push(`Read the full breakdown: ${link}`);
-        } else {
-          if (link) lines.push(`Read the full piece: ${link}`);
-          if (topic) lines.push(`Questions about ${topic}? Drop them in the comments.`);
+          if (q) lines.push(q);
+          lines.push(`Read the full breakdown: ${link || '[ADD LINK]'}`);
+        } else if (link) {
+          lines.push(`Read the full piece: ${link}`);
         }
-        return lines.join('\n\n').trim();
+        // if the article already has its own invitation and no link was given, don't invent a placeholder
+        const ctaText = lines.join('\n\n').trim();
+        const ctaTail = lines.filter(l => isLinkInvite(l) || isFramedInvite(l) || /\?["”’)]*$/.test(l));
+        const ctaHead = lines.filter(l => !ctaTail.includes(l));
+        setShape(doc, (ctaHead[0] || lines[0] || ''), ctaHead.join('\n\n') || lines[0] || '', ctaTail.join('\n\n') || lines[lines.length - 1] || '', []);
+        return ctaText;
       }
       default:
         return '';
@@ -1112,6 +1219,10 @@
     }
     if (kind === 'substack' && contentSentences < 2) add('Too thin to stand alone (needs at least 2 sentences)');
     if (kind === 'cta' && !/\b(share|subscribe|follow|join|read|ask|comment|drop|sign up|download|visit|reply|try|book|learn)\b/i.test(t)) add('No clear call to action');
+    if (!opts.edited && BAIT_RX.test(t)) {
+      const baitFromSource = (t.match(/[^.!?\n]+[.!?]?/g) || []).some(sent => BAIT_RX.test(sent) && doc.sourceKey && doc.sourceKey.includes(' ' + keyOf(sent) + ' '));
+      if (!baitFromSource) add('Generic engagement bait — use a line from the article, a real question, or a link instead');
+    }
     if (/(?:…|\.\.\.)\s*$/m.test(t)) add('Has a cut-off line');
     return { ok: issues.length === 0, issues };
   }
@@ -1160,6 +1271,7 @@
       doc.strict = true;
       let out = generate(k, doc);
       let used = doc._used;
+      let shape = doc._shape || { hook: '', value: '', cta: '', framed: [] };
       const have = contentKeys(out, doc).length;
       if (have < (MIN_CONTENT[k] || 0)) {
         // not enough fresh material: build the best draft we can, then say plainly that it overlaps
@@ -1168,7 +1280,7 @@
         const rk = contentKeys(relaxed, doc);
         const reused = rk.filter(key => doc.globalUsed.has(key));
         if (rk.length > have) {
-          out = relaxed; used = doc._used;
+          out = relaxed; used = doc._used; shape = doc._shape || shape;
           const from = Array.from(new Set(reused.map(key => usedBy[key]).filter(Boolean))).map(c => NAMES[c]);
           notes[k].push(reused.length
             ? `Not enough source material for a distinct ${NAMES[k]} draft — it reuses ${reused.length} line${reused.length > 1 ? 's' : ''} from ${from.join(', ') || 'other cards'}. Add more to your source or edit this one.`
@@ -1181,6 +1293,8 @@
         doc.strict = true;
       }
       outputs[k] = out;
+      doc.cardShape = doc.cardShape || {};
+      doc.cardShape[k] = shape || { hook: '', value: '', cta: '', framed: [] };
       const keys = contentKeys(out, doc);
       keys.forEach(key => { if (!usedBy[key]) usedBy[key] = k; doc.globalUsed.add(key); });
       (used || new Set()).forEach(key => doc.globalUsed.add(key));
@@ -1211,13 +1325,31 @@
         else qOwner[key] = k;
       });
     });
-    ['useCount', 'closingUsed', 'globalUsed', 'openerKeys', 'questionKeys', 'closingKeys', 'strict', '_used'].forEach(p => delete doc[p]);
+    const shapes = {};
+    const ctaOwner = {};
+    kinds.forEach(k => {
+      const sh = doc.cardShape && doc.cardShape[k] ? doc.cardShape[k] : { hook: '', value: '', cta: '', framed: [] };
+      shapes[k] = sh;
+      if (outputs[k] && outputs[k].trim()) {
+        if (!sh.hook) notes[k].push('No hook — not enough of a line that can stop the scroll. Add more to your source or edit.');
+        if (!sh.value) notes[k].push('No value — not enough of a complete thought from the article. Add more to your source or edit.');
+        if (!sh.cta) notes[k].push('No call to action — not enough of an invitation (a question, a reflection, or a link). Add a link, add more to your source, or edit.');
+        if (sh.cta) {
+          const ck = keyOf(sh.cta);
+          const twin = ctaOwner[ck];
+          if (twin) notes[k].push('Same call to action as ' + NAMES[twin] + '.');
+          else ctaOwner[ck] = k;
+        }
+      }
+    });
+    ['useCount', 'closingUsed', 'globalUsed', 'openerKeys', 'questionKeys', 'closingKeys', 'strict', '_used', '_shape'].forEach(p => delete doc[p]);
     doc.cardNotes = notes;
     doc.cardDrafts = Object.assign({}, outputs);
+    doc.cardShape = shapes;
     kinds.forEach(k => { checks[k] = validate(k, outputs[k], doc); });
     const ordered = {}; kinds.forEach(k => { ordered[k] = outputs[k]; });
-    return { doc, outputs: ordered, checks, notes };
+    return { doc, outputs: ordered, checks, notes, shapes };
   }
 
-  return { parse, splitSentences, generate, generateAll, validate, sentenceIssues, isPrivateText, shorten, LIMITS, ANGLES, NAMES, keyOf, cleanLink, contentKeys, fixBrands };
+  return { parse, splitSentences, generate, generateAll, validate, sentenceIssues, isPrivateText, shorten, LIMITS, ANGLES, NAMES, keyOf, cleanLink, contentKeys, fixBrands, BAIT_RX, FRAMED_INVITE, LINK_INVITE };
 });

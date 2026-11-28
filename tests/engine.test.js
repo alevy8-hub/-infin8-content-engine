@@ -86,11 +86,12 @@ test('3. TikTok/Reels script: hook → script → close, spoken-friendly lines',
 
 test('4. Story slides follow the source order (one idea, step by step)', () => {
   const slides = adol.outputs.story.split(/^SLIDE \d+$/m).map(s => s.trim()).filter(Boolean);
-  assert.ok(slides.length >= 3 && slides.length <= 7, `slides: ${slides.length}`);
-  const orders = slides.map(s => adol.doc.sentences.find(x => E.keyOf(s).startsWith(E.keyOf(x.text))).order);
+  const content = slides.filter(s => !/^Link: /.test(s) && s !== E.FRAMED_INVITE.story);
+  assert.ok(content.length >= 3 && slides.length <= 7, `slides: ${slides.length}`);
+  const orders = content.map(s => adol.doc.sentences.find(x => E.keyOf(s).startsWith(E.keyOf(x.text))).order);
   orders.forEach((o, i) => i && assert.ok(o > orders[i - 1], 'slides out of order'));
-  assert.ok(/\?$/.test(slides[0]), 'story should open with the question');
-  slides.forEach(s => assert.ok(s.length <= 120 && /[.!?"”]$/.test(s), `bad slide: ${s}`));
+  assert.ok(/\?$/.test(content[0]), 'story should open with the question');
+  content.forEach(s => assert.ok(s.length <= 120 && /[.!?"”]$/.test(s), `bad slide: ${s}`));
 });
 
 test('5. Substack Note stands alone and ends on a complete takeaway', () => {
@@ -98,7 +99,7 @@ test('5. Substack Note stands alone and ends on a complete takeaway', () => {
   assert.ok(s.length <= 700);
   assert.ok(E.splitSentences(s).length >= 3);
   // ends on a complete, hedge-preserving takeaway from the article's last third (not a fragment, not a prediction)
-  const last = E.splitSentences(s).pop();
+  const last = E.splitSentences(s).filter(x => !/^(?:Read it here:|The rest of the reflection is in the article\.)/.test(x)).pop();
   const src = adol.doc.sentences.find(x => x.text === last);
   assert.ok(src && src.order >= adol.doc.sentences.length * 0.55, `should end on a late takeaway: ${last}`);
   assert.ok(/[.!]$/.test(last));
@@ -176,9 +177,10 @@ test('ORIGINAL: "NEVER share this." is never shown bare; private key warning kep
 });
 test('ORIGINAL: Story slides follow source order and one idea (question → the 30-second answer)', () => {
   const slides = orig.outputs.story.split(/^SLIDE \d+$/m).map(s => s.trim()).filter(Boolean);
-  const order = slides.map(s => orig.doc.sentences.filter(x => E.keyOf(s) === E.keyOf(x.text))[0].order);
+  const content = slides.filter(s => !/^Link: /.test(s) && s !== E.FRAMED_INVITE.story);
+  const order = content.map(s => orig.doc.sentences.filter(x => E.keyOf(s) === E.keyOf(x.text))[0].order);
   order.forEach((o, i) => i && assert.ok(o > order[i - 1], 'out of order'));
-  assert.ok(/\?$/.test(slides[0]) && slides.length >= 4 && slides.length <= 6);
+  assert.ok(/\?$/.test(content[0]) && content.length >= 4 && slides.length <= 7);
   assert.ok(orig.checks.story.ok, orig.checks.story.issues.join(' | '));
 });
 test('ORIGINAL: 7 cards READY; CTA NEEDS REVIEW only because the article has no link/CTA ([ADD LINK])', () => {
@@ -188,7 +190,7 @@ test('ORIGINAL: 7 cards READY; CTA NEEDS REVIEW only because the article has no 
 test('ORIGINAL CTA: invitation drawn from the article, its own question, a labelled link slot; READY once filled or removed', () => {
   const c = orig.outputs.cta;
   assert.ok(/^Learn before you speculate\. Bitcoin rewards curiosity\. Crypto punishes carelessness\.$/m.test(c), c);
-  assert.ok(/How important will Bitcoin be 10, 20 or 30 years from now\? Drop your answer in the comments\.$/m.test(c), c);
+  assert.ok(/How important will Bitcoin be 10, 20 or 30 years from now\?$/m.test(c), c);
   assert.ok(/^Read the full breakdown: \[ADD LINK\]$/m.test(c), c);
   assert.ok(!/https?:\/\//.test(c), 'no invented URL');
   const filled = c.replace('[ADD LINK]', 'https://example.com/post');
@@ -198,7 +200,7 @@ test('ORIGINAL CTA: invitation drawn from the article, its own question, a label
 });
 function closings(r) {
   return kinds.filter(k => k !== 'cta').map(k => {
-    const ls = r.outputs[k].split('\n').filter(l => l.trim() && !/^#|^≈|Save this|^SLIDE|^CLOSE|^HOOK|^SCRIPT|^ON-SCREEN|\?\s*$|comments\.?$/.test(l));
+    const ls = r.outputs[k].split('\n').filter(l => l.trim() && !/^#|^≈|Save this|^SLIDE|^CLOSE|^HOOK|^SCRIPT|^ON-SCREEN|\?\s*$|comments\.?$|^The rest|^The full lesson|^Continue in the article|^Start with the article|^Full article:|^Read |^Link:|^The rest of the story:/.test(l));
     return ls[ls.length - 1];
   });
 }
@@ -220,7 +222,7 @@ test('ORIGINAL: each card has a distinct platform shape', () => {
   const o = orig.outputs;
   assert.ok(o.x.length <= 280 && !/\n.*\n.*\n/.test(o.x.replace(/\n#.*$/, '')));
   assert.ok(/Key points:/.test(o.linkedin) && /^→ /m.test(o.linkedin));
-  assert.ok(/^• /m.test(o.instagram) && /Save this for later/.test(o.instagram));
+  assert.ok(/^• /m.test(o.instagram) && !/Save this for later|Drop your answer|comments/.test(o.instagram));
   assert.ok(/\?$/.test(o.facebook.trim()));
   assert.ok(/HOOK \(0–3s\):/.test(o.reels) && /CLOSE:/.test(o.reels) && /spoken/.test(o.reels));
   assert.ok(!/^[#•→]/m.test(o.substack));
@@ -327,7 +329,7 @@ test('thin source: cards that can’t be distinct say so (NEEDS REVIEW + clear r
   const r = E.generateAll('Bitcoin is digital money.\n\nNever share your seed phrase.', kinds);
   const flagged = kinds.filter(k => k !== 'cta' && !r.checks[k].ok && r.checks[k].issues.some(i => /source material/.test(i)));
   assert.ok(flagged.length >= 6, flagged.join(','));
-  kinds.forEach(k => E.splitSentences(r.outputs[k].replace(/^SLIDE \d+$/gm, '')).forEach(s => assert.ok(/Bitcoin is digital money|Never share your seed phrase|Read the full breakdown/.test(s), `${k}: ${s}`)));
+  kinds.forEach(k => E.splitSentences(r.outputs[k].replace(/^SLIDE \d+$/gm, '')).forEach(s => assert.ok(/Bitcoin is digital money|Never share your seed phrase|Read the full breakdown|The rest|The full lesson|Continue in the article|Start with the article|Full article:|Read it here|The rest of the story|Link:/.test(s), `${k}: ${s}`)));
   // a medium source: overlap is allowed only with a plain-words flag naming the other card
   const m = E.generateAll(read('bitcoin-adolescent-standin.txt'), kinds);
   kinds.forEach(k => { if (!m.checks[k].ok) assert.ok(m.checks[k].issues.every(i => /source material|Thin draft/.test(i)), `${k}: ${m.checks[k].issues}`); });
@@ -347,7 +349,7 @@ test('brand names keep their exact spelling (and links/handles are untouched)', 
 // ---------- v0.4.1: every lifted excerpt is a complete thought that stands alone ----------
 const STANDALONE_OPENER = /^(?:later|then|that|this|it|its|it['’]s|suddenly|because|and|but|so|they|these|those|which|eventually|finally)\b/i;
 function cardLines(out) {
-  return out.split(/\n+/).map(l => l.trim()).filter(l => l && !/^(?:#|≈|SLIDE|HOOK|CLOSE|SCRIPT|ON-SCREEN|Key points|Read |Full article|Link:|Save this)/.test(l));
+  return out.split(/\n+/).map(l => l.trim()).filter(l => l && !/^(?:#|≈|SLIDE|HOOK|CLOSE|SCRIPT|ON-SCREEN|Key points|Read |Full article|Link:|Save this|The rest|The full lesson|Continue in the article|Start with the article|The rest of the story:)/.test(l));
 }
 function sourceSentences(text) { return E.parse(text).sentences.map(s => s.text); }
 function checkStandalone(name, text, r) {
@@ -394,6 +396,52 @@ test('fragments and context-dependent lines alone → flagged, not forced', () =
   kinds.filter(k => k !== 'cta').forEach(k => {
     assert.ok(!/A boundary placed within|Later, when I learned|Rhythm inside rhythm/.test(r.outputs[k]), `${k}: ${r.outputs[k]}`);
     assert.ok(!r.checks[k].ok, `${k} should be NEEDS REVIEW`);
+  });
+});
+
+
+// ---------- v0.4.2: hook + value + CTA on every card, distinct CTAs, no bait, limits ----------
+const BAIT_PHRASE = /Drop your answer in the comments|Drop them in the comments|Let me know in the comments|Comment below|What do you think\?|What['’]s your take\?|Save this for later|Follow for more|Link in bio|Like and share|Smash that/i;
+function assertDraftShape(name, src, opts) {
+  const r = E.generateAll(src, opts);
+  const ctas = [];
+  kinds.forEach(k => {
+    const out = r.outputs[k];
+    const sh = r.shapes[k];
+    assert.ok(out.length <= E.LIMITS[k], `${name}/${k} over the ${E.LIMITS[k]}-character limit (${out.length})`);
+    if (BAIT_PHRASE.test(out)) {
+      const snippet = (out.match(BAIT_PHRASE) || [])[0];
+      assert.ok(src.includes(snippet) || (r.doc.sentences || []).some(x => BAIT_PHRASE.test(x.text)), `${name}/${k} inserted bait: ${snippet}`);
+    }
+    if (!out.trim() || !r.checks[k].ok) return; // flagged cards are allowed to be incomplete
+    assert.ok(sh.hook, `${name}/${k} missing hook`);
+    assert.ok(sh.value, `${name}/${k} missing value`);
+    assert.ok(sh.cta, `${name}/${k} missing CTA`);
+    const val = sh.value.replace(/^(?:→|•)\s*/gm, '');
+    const fromArticle = E.splitSentences(val).some(s => r.doc.sentences.some(x => { const a = E.keyOf(x.text), b = E.keyOf(s); return a === b || a.includes(b) || b.includes(a); }) || E.keyOf(s) === E.keyOf(r.doc.title || ''));
+    assert.ok(fromArticle, `${name}/${k} value is not from the article: ${val.slice(0, 120)}`);
+    ctas.push(sh.cta);
+    (sh.framed || []).forEach(f => assert.ok(Object.values(E.FRAMED_INVITE).includes(f), `${name}/${k} unknown framed line: ${f}`));
+  });
+  assert.strictEqual(new Set(ctas.map(E.keyOf)).size, ctas.length, `${name} CTAs are not distinct:\n${ctas.join('\n---\n')}`);
+  assert.ok(r.outputs.x.length <= 280, `${name} X over 280`);
+  assert.ok(r.outputs.x.length <= 300, `${name} X card must also fit a Bluesky 300-character share`);
+  return r;
+}
+test('hook, value and CTA on every READY card; CTAs distinct; no bait; limits respected (Bitcoin, I Think in Layers, stand-in)', () => {
+  const b = assertDraftShape('bitcoin', ORIG, { link: BTC_LINK });
+  const l = assertDraftShape('layers', LAYERS, { link: LAY_LINK });
+  assertDraftShape('standin', ADOL);
+  kinds.forEach(k => {
+    assert.ok(b.shapes[k].hook && b.shapes[k].value && b.shapes[k].cta, 'bitcoin/' + k);
+    assert.ok(l.shapes[k].hook && l.shapes[k].value && l.shapes[k].cta, 'layers/' + k);
+  });
+});
+test('thin input is flagged rather than forced, and no bait is inserted', () => {
+  const r = E.generateAll('Bitcoin is digital money.\n\nNever share your seed phrase.');
+  kinds.forEach(k => {
+    assert.ok(!r.checks[k].ok, `${k} should be NEEDS REVIEW`);
+    assert.ok(!BAIT_PHRASE.test(r.outputs[k]), `${k}: ${r.outputs[k]}`);
   });
 });
 
