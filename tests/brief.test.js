@@ -37,10 +37,35 @@ test('buildBrief includes the full article, the link, the rules, the voice, and 
   assert.ok(/output nothing else/i.test(brief));
   assert.ok(brief.includes('<<<ARTICLE') && brief.includes('ARTICLE>>>'));
   assert.ok(/280/.test(brief) && /Bluesky/i.test(brief) && /300/.test(brief));
+  // invitation framing (v0.5.1) — posts are invitations, not miniature articles
+  assert.ok(/The article is the source\. The social post is the invitation\./.test(brief));
+  assert.ok(/Do not summarize, condense, or retell the article/i.test(brief));
+  assert.ok(brief.includes('Everyone tells you to think outside the box.'));
+  assert.ok(brief.includes('That’s the difference between thinking outside the box and thinking in layers.') || brief.includes("That's the difference between thinking outside the box and thinking in layers."));
+  assert.ok(brief.includes('♾️✨'));
+  assert.ok(/style example|quality model/i.test(brief) && /Do not copy/i.test(brief));
+  assert.ok(/familiar belief/i.test(brief) && /reframe or tension/i.test(brief) && /payoff line/i.test(brief));
+  assert.ok(/No two posts may be built on the same idea|no two cards built on the same idea/i.test(brief));
+  assert.ok(/In this article/i.test(brief) && /Don’t do this|Do not recap the article’s sections in order|Do not list every point/i.test(brief));
+  assert.ok(/Do not end every post with a question/i.test(brief));
+  assert.ok(/## Self-check/i.test(brief));
   // no link case tells the model not to invent one
   const none = B.buildBrief('Hello world.', { link: '' });
   assert.ok(/None provided/i.test(none) && /Do not invent/i.test(none));
   assert.ok(!/https?:\/\//.test(none.split('## The article')[0].split('## Original link')[1]));
+});
+
+test('buildBrief frames the job as invitations and keeps the response format unchanged', () => {
+  const brief = B.buildBrief(LAY, { link: LAY_LINK });
+  assert.ok(brief.includes(LAY.trim()), 'layers article missing from brief');
+  assert.ok(brief.includes(LAY_LINK));
+  // the style example is labeled, and the required delimiters are still present
+  assert.ok(/style example — do not copy|style example, not to be copied|Do not copy these lines/i.test(brief));
+  KINDS.forEach(k => assert.ok(brief.includes('===' + B.SECTION_NAME[k] + '==='), k));
+  assert.ok(/HOOK \(0–3s\):/.test(brief) && /SLIDE 1/.test(brief) && /===END===/.test(brief));
+  // the example itself is not the only X instruction — format still asks for a fresh X post
+  const formatPart = brief.split('## Output format')[1] || '';
+  assert.ok(formatPart.includes('===X===') && formatPart.includes('===END==='));
 });
 
 test('looksLikeResponse detects a delimited reply and rejects ordinary articles', () => {
