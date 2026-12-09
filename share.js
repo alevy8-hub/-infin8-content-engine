@@ -30,7 +30,8 @@
   // prefill: 'text' (official text prefill) · 'text-unofficial' (works today, undocumented — we copy first too)
   //          'link' (only the link is passed; text is copied for you to paste) · 'none' (no web composer link; copy + open)
   const TARGETS = {
-    x: { label: 'X', prefill: 'text', limit: 280, count: xLength, url: t => `https://x.com/intent/post?text=${enc(t)}` },
+    x: { label: 'X', prefill: 'text', limit: 280, count: xLength,
+      url: (t, o) => `https://x.com/intent/post?text=${enc(t)}${o && replyId(o.replyTo) ? `&in_reply_to=${replyId(o.replyTo)}` : ''}` },
     threads: { label: 'Threads', prefill: 'text', limit: 500, url: t => `https://www.threads.com/intent/post?text=${enc(t)}` },
     bluesky: { label: 'Bluesky', prefill: 'text', limit: 300, count: graphemes, url: t => `https://bsky.app/intent/compose?text=${enc(t)}` },
     linkedin: { label: 'LinkedIn', prefill: 'text-unofficial', limit: 3000, copyFirst: true,
@@ -41,6 +42,7 @@
       url: (t, o) => (o.link ? `https://www.facebook.com/sharer/sharer.php?u=${enc(o.link)}` : 'https://www.facebook.com/') },
     instagram: { label: 'Instagram', prefill: 'none', copyFirst: true, url: () => 'https://www.instagram.com/' },
     tiktok: { label: 'TikTok', prefill: 'none', copyFirst: true, url: () => 'https://www.tiktok.com/upload' },
+    youtube: { label: 'YouTube', prefill: 'none', copyFirst: true, url: () => 'https://www.youtube.com/upload' },
     whatsapp: { label: 'WhatsApp', prefill: 'text', url: t => `https://wa.me/?text=${enc(t)}` },
     email: { label: 'Email', prefill: 'text', url: (t, o) => `mailto:?subject=${enc(o.title || '')}&body=${enc(t)}` }
   };
@@ -53,8 +55,21 @@
     reels: ['tiktok', 'instagram'],
     substack: ['substack'],
     story: ['instagram', 'facebook'],
-    cta: ['x', 'threads', 'whatsapp', 'email']
+    cta: ['x', 'threads', 'whatsapp', 'email'],
+    // multimedia campaign fields (campaign.js) — same composers, never auto-posting
+    x_post: ['x', 'threads', 'bluesky'],
+    x_reply: ['x'],
+    tiktok: ['tiktok'],
+    youtube: ['youtube'],
+    linkedin_post: ['linkedin'],
+    fb_page: ['facebook'],
+    fb_personal: ['facebook']
   };
+  // "https://x.com/DJAlevy8/status/123…" or a bare id → the id X's reply intent needs (in_reply_to). Never guessed.
+  function replyId(v) {
+    const m = /^(?:https?:\/\/(?:www\.)?(?:x|twitter)\.com\/[A-Za-z0-9_]{1,15}\/status\/)?(\d{5,25})(?:[/?#].*)?$/.exec(String(v || '').trim());
+    return m ? m[1] : '';
+  }
   const HINTS = {
     text: 'Opens with your text filled in.',
     'text-unofficial': 'Copies your text, then opens the composer with it filled in. If the box is empty, just paste.',
@@ -121,5 +136,5 @@
     catch (err) { return err && err.name === 'AbortError' ? 'cancelled' : 'failed'; }
   }
 
-  return { TARGETS, PLAN, HINTS, shareOptions, copyText, canNativeShare, nativeShare, xLength, graphemes, MAX_URL };
+  return { TARGETS, PLAN, HINTS, replyId, shareOptions, copyText, canNativeShare, nativeShare, xLength, graphemes, MAX_URL };
 });
