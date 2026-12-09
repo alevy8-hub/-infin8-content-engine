@@ -1,4 +1,4 @@
-# iNFiN8 Content Engine — V0.5 (preview: AI brief handoff + offline extraction)
+# iNFiN8 Content Engine — V0.6 (preview: multimedia UPLOAD → REVIEW → DISTRIBUTE)
 
 **Create Once. Distribute iNFiN8. ♾️**
 
@@ -47,3 +47,23 @@ The time-saved figure is a labelled rough estimate (≈5 min per hand-written dr
 **GENERATE · OFFLINE** is the existing extraction engine. It still works, with no AI, no network and no API keys. The AI path never calls a model from this page — you paste the brief out and the reply back in.
 
 The expected reply format uses plain delimiters: `===X===` … `===END===` (and the same for LINKEDIN, INSTAGRAM, FACEBOOK, REELS, SUBSTACK, STORY, CTA). The parser tolerates markdown fences, bold headers, smart quotes and a little chatter around the posts.
+
+
+## V0.6 — multimedia: UPLOAD → REVIEW → DISTRIBUTE (preview only)
+
+One original asset → every supported platform. Still static, free, no accounts, no keys, nothing posted for you.
+
+**UPLOAD** — drag-and-drop or CHOOSE FILES: video, audio, images, `.srt` / `.vtt` captions, `.txt`, or any mix. Originals are never changed; each has an ORIGINAL button that downloads the exact same bytes. Captions/transcript box (paste SRT/VTT or plain `Name: line` text), TITLE / SHOW, HASHTAGS, speaker renaming (e.g. “Audrey (Alexa)” → whatever name you want public). The existing content box is your notes/context and ORIGINAL LINK is the full-episode link. Optional **TRANSCRIBE IN BROWSER · BETA** (Whisper tiny via transformers.js from a free CDN, runs on the device).
+
+**REVIEW** — `campaign.js` reads what the clip says (setup question, answer, cold open, payoff, quotable lines, names/places, strong language) and writes a different post per platform:
+X = the original dialogue word for word, link in the **reply** · Instagram = the moment, clean, **link in bio** · TikTok = the curiosity hook, clean, **link in bio** · YouTube Shorts = title + description, clean, link in the description · LinkedIn = the professional angle from your notes, **link in the post** · Facebook = the story on the DJ ALEVY8 page + a one-line personal share, **link in the post**. Quotes are extractive; clean versions mask strong words; READY / NEEDS REVIEW per field with reasons. **COPY AI BRIEF · CLIP** + paste the reply fills the same fields (quotes checked against the captions).
+Mock previews for each platform, every field editable (saved locally).
+**PREPARE MEDIA** makes 9:16 1080×1920, 4:5 1080×1350 and 1:1 1080×1080: art letterboxed on matte black (#000), never cropped, original audio, optional burned-in captions (Chappy gold, others white — same look as `tools/srt_to_ass.py`), `.srt`, `.vtt`, a clean `.srt`, and cover frames. Converter: **ffmpeg.wasm** (free CDN, loaded only when you tap it; H.264 High · yuv420p · AAC 48 kHz · +faststart — handles HEVC/H.265 .mov the browser itself can't play) or the **browser recorder** (canvas + MediaRecorder, real time) as a fallback. Image only → letterboxed PNGs. Image + audio → videos.
+
+**DISTRIBUTE** — one row per platform: the right file, copy buttons, the existing share sheet (X intent incl. reply-to once you paste your post link, LinkedIn, Facebook sharer, Threads, Bluesky, TikTok/Instagram/YouTube copy + open), a date/time in Central Time, DONE ticks, SUGGEST TIMES (starting points, not measured best times), **EXPORT .ICS** (calendar reminders) and DOWNLOAD CHECKLIST. No auto-posting.
+
+**Desktop quality** — `tools/make_exports.sh <master> <out_dir> [captions.srt]` does the same exports with ffmpeg on a computer (CRF 18, preset slow).
+
+Files: `media.js` (captions, layout, ffmpeg args, .ics — pure, tested), `campaign.js` (copy — pure, tested), `studio.js` (browser UI + converters), `tools/`.
+
+Tests: `node tests/engine.test.js && node tests/brief.test.js && node tests/share.test.js && node tests/media.test.js && node tests/campaign.test.js`

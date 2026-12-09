@@ -17,7 +17,56 @@
     <section class="hero">
       <p class="eyebrow">CREATE ONCE. DISTRIBUTE iNFiN8. ♾️</p>
       <h1>You already created the value.<br><strong>Now distribute it.</strong></h1>
-      <p class="sub">Turn one piece of existing content into platform-ready assets in seconds.</p>
+      <p class="sub">Turn one piece of existing content — text, video, audio or art — into platform-ready assets. UPLOAD → REVIEW → DISTRIBUTE.</p>
+    </section>
+
+    <nav class="steps" id="steps" aria-label="Workflow">
+      <button type="button" class="step-tab is-active" data-step="upload" aria-current="step"><span>1</span>UPLOAD</button>
+      <i class="step-arrow" aria-hidden="true">→</i>
+      <button type="button" class="step-tab" data-step="review"><span>2</span>REVIEW</button>
+      <i class="step-arrow" aria-hidden="true">→</i>
+      <button type="button" class="step-tab" data-step="distribute"><span>3</span>DISTRIBUTE</button>
+    </nav>
+
+    <div id="step-upload" class="step-panel" data-panel="upload">
+    <section class="dropzone card" id="dropzone" tabindex="0" aria-label="Upload files">
+      <input id="fileInput" type="file" multiple hidden accept="video/*,audio/*,image/*,.srt,.vtt,.txt,.md,.mov,.mp4,.m4a,.mp3,.wav" />
+      <div class="drop-inner">
+        <p class="eyebrow">ONE ORIGINAL ASSET</p>
+        <h2 class="drop-title">Drop your video, audio, artwork, captions or text</h2>
+        <p class="muted drop-sub">Video · audio · images · .srt / .vtt captions · .txt — or any mix. Originals are never changed.</p>
+        <button id="pickBtn" class="primary" type="button">CHOOSE FILES</button>
+      </div>
+      <div id="dropNotice" class="drop-notice hidden" role="status" aria-live="polite"></div>
+      <ul id="assetList" class="asset-list"></ul>
+    </section>
+
+    <section id="mediaPanel" class="media-panel card hidden" aria-label="Clip details">
+      <div class="mp-grid">
+        <div class="mp-field">
+          <label for="mmTitle">TITLE / SHOW <span>(optional)</span></label>
+          <input id="mmTitle" class="mm-input" type="text" autocomplete="off" placeholder="e.g. Cappy &amp; Chappy · Ep. 001" />
+        </div>
+        <div class="mp-field">
+          <label for="mmTags">HASHTAGS <span>(optional — otherwise suggested)</span></label>
+          <input id="mmTags" class="mm-input" type="text" autocomplete="off" placeholder="#CappyAndChappy #iNFiN8" />
+        </div>
+      </div>
+      <div class="mp-field">
+        <div class="mp-label-row">
+          <label for="mmCaptions">CAPTIONS / TRANSCRIPT</label>
+          <button id="mmTranscribe" class="secondary tool-btn" type="button">TRANSCRIBE IN BROWSER · BETA</button>
+        </div>
+        <textarea id="mmCaptions" class="mm-captions" spellcheck="false" placeholder="Drop or paste an .srt / .vtt file, or plain lines like “Chappy: Where would you take me?”"></textarea>
+        <p id="mmCapInfo" class="muted mm-info"></p>
+      </div>
+      <div id="mmSpeakers" class="mm-speakers hidden"></div>
+      <p class="muted mm-hint">Use the box below for notes and context (why it matters, who it’s for) and the ORIGINAL LINK for the full episode. Every quote comes from the captions; every claim from your notes.</p>
+      <div class="mp-actions">
+        <button id="mmReset" class="secondary tool-btn" type="button">START OVER</button>
+        <button id="mmBrief" class="secondary" type="button">COPY AI BRIEF · CLIP</button>
+        <button id="mmCreate" class="primary" type="button">CREATE CAMPAIGN →</button>
+      </div>
     </section>
 
     <section class="composer card">
@@ -28,7 +77,7 @@
           <button id="clearBtn" class="secondary tool-btn" type="button">CLEAR ALL</button>
         </div>
       </div>
-      <textarea id="source" placeholder="Paste your article, post, transcript, idea, or story…"></textarea>
+      <textarea id="source" placeholder="Paste your article, post, transcript, idea, or story… (with a video or audio upload: your notes and context)"></textarea>
       <div class="link-row">
         <label for="sourceLink" class="link-label">ORIGINAL LINK <span>(optional)</span></label>
         <input id="sourceLink" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://… — added to the drafts that fit. Never invented." />
@@ -55,6 +104,53 @@
       </div>
     </section>
 
+    </div>
+
+    <div id="step-review" class="step-panel hidden" data-panel="review">
+    <p id="reviewEmpty" class="empty-state">Nothing to review yet. Start in <button type="button" class="link-btn" data-goto="upload">UPLOAD</button>.</p>
+
+    <section id="campaign" class="campaign hidden" aria-label="Campaign">
+      <div class="results-head">
+        <div>
+          <p class="eyebrow">ONE ASSET → EVERY PLATFORM</p>
+          <h2 id="campaignTitle">YOUR CAMPAIGN</h2>
+        </div>
+        <div class="metric">
+          <span>ROUGH ESTIMATE · TIME SAVED</span>
+          <strong id="campaignSaved">~60 min</strong>
+          <small>Assumes ~5 min per hand-written post and ~10 min per hand-made export. Not measured.</small>
+        </div>
+      </div>
+      <p id="campaignInfo" class="source-used muted"></p>
+
+      <section class="render card" aria-label="Platform media">
+        <div class="render-head">
+          <div>
+            <p class="eyebrow">PLATFORM MEDIA</p>
+            <p class="muted render-sub">Your art letterboxed on matte black — never cropped — with the original audio. H.264 · AAC 48 kHz · fast start.</p>
+          </div>
+          <button id="renderBtn" class="primary" type="button">PREPARE MEDIA</button>
+        </div>
+        <div class="render-opts">
+          <label class="chk"><input type="checkbox" name="fmt" value="9x16" checked /> 9:16 · 1080×1920 <small>TikTok · Reels · Shorts</small></label>
+          <label class="chk"><input type="checkbox" name="fmt" value="4x5" checked /> 4:5 · 1080×1350 <small>LinkedIn · FB feed</small></label>
+          <label class="chk"><input type="checkbox" name="fmt" value="1x1" checked /> 1:1 · 1080×1080 <small>X</small></label>
+          <label class="chk"><input type="checkbox" id="optBurn" checked /> Burn captions into 9:16 <small>muted autoplay</small></label>
+          <label class="chk"><input type="checkbox" id="optBurnAll" /> …and into 4:5 + 1:1</label>
+          <label class="chk"><input type="checkbox" id="optCleanCaps" /> Clean captions <small>mask strong words on screen</small></label>
+          <label class="opt-inline">COVER AT <input id="optCover" type="number" min="0" step="0.1" value="" placeholder="auto" /> s</label>
+          <label class="opt-inline">CONVERTER <select id="optEngine"><option value="auto">Auto</option><option value="ffmpeg">ffmpeg.wasm (best)</option><option value="recorder">Browser recorder</option></select></label>
+        </div>
+        <div id="renderStatus" class="render-status hidden" role="status" aria-live="polite">
+          <div class="bar"><i id="renderBar"></i></div>
+          <p id="renderText"></p>
+        </div>
+        <div id="outputs" class="outputs"></div>
+      </section>
+
+      <div id="platformGrid" class="platform-grid"></div>
+    </section>
+
     <section id="results" class="results hidden">
       <div class="results-head">
         <div>
@@ -74,6 +170,28 @@
 
       <div id="assetGrid" class="asset-grid"></div>
     </section>
+
+    </div>
+
+    <div id="step-distribute" class="step-panel hidden" data-panel="distribute">
+      <section class="distribute card">
+        <div class="results-head">
+          <div>
+            <p class="eyebrow">DISTRIBUTE</p>
+            <h2>POSTING CHECKLIST</h2>
+          </div>
+          <div class="dist-actions">
+            <button id="suggestBtn" class="secondary tool-btn" type="button">SUGGEST TIMES</button>
+            <button id="icsBtn" class="secondary tool-btn" type="button">EXPORT .ICS</button>
+            <button id="checklistBtn" class="secondary tool-btn" type="button">DOWNLOAD CHECKLIST</button>
+          </div>
+        </div>
+        <p class="muted dist-note">Nothing is posted for you. Each row: download the file → copy the text → open the app → post or schedule it there → tick DONE. Times are Central Time (CT); the .ics adds reminders to your calendar.</p>
+        <p id="distEmpty" class="empty-state">Create a campaign or generate drafts first.</p>
+        <div id="distRows" class="dist-rows"></div>
+        <p id="distProgress" class="muted dist-progress"></p>
+      </section>
+    </div>
 
     <footer>
       <div class="rule"></div>
@@ -125,6 +243,9 @@
   <script src="engine.js"></script>
   <script src="brief.js"></script>
   <script src="share.js"></script>
+  <script src="media.js"></script>
+  <script src="campaign.js"></script>
   <script src="app.js"></script>
+  <script src="studio.js"></script>
 </body>
 </html>

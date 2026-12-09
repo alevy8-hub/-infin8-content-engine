@@ -361,6 +361,7 @@ distributeBtn.addEventListener('click', () => {
   renderOutputs(text, false, { origin: 'offline' });
   hideNotice();
 
+  goStep('review');
   setTimeout(() => {
     results.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }, 120);
@@ -385,9 +386,16 @@ briefBtn.addEventListener('click', async () => {
   }
 });
 
+// UPLOAD → REVIEW → DISTRIBUTE steps live in studio.js (loaded after this file)
+function goStep(step) { if (window.Infin8Studio) window.Infin8Studio.showStep(step); }
+
 function fillFromPaste(raw) {
   const text = source.value.trim();
   const reply = String(raw || aiResponse.value || '').trim();
+  // A reply to the clip brief (COPY AI BRIEF · CLIP) fills the multimedia campaign instead of the 8 text cards.
+  if (reply && window.Infin8Studio && window.Infin8Campaign && Infin8Campaign.looksLikeCampaignResponse(reply)) {
+    return window.Infin8Studio.fillCampaign(reply);
+  }
   if (!text) {
     source.focus();
     source.placeholder = 'Paste the original article here first, then paste the AI reply below…';
@@ -414,6 +422,7 @@ function fillFromPaste(raw) {
     const flagged = platforms.filter(p => result.checks[p.kind] && !result.checks[p.kind].ok).length;
     showNotice(flagged ? ('Cards filled from the AI response. ' + flagged + ' card' + (flagged > 1 ? 's' : '') + ' need review before posting.') : 'Cards filled from the AI response. Review each one before posting.', '', null, 8000);
   }
+  goStep('review');
   setTimeout(() => { results.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 120);
   return true;
 }
@@ -433,7 +442,7 @@ source.addEventListener('paste', e => {
   aiResponse.value = clip;
   showNotice('That looks like an AI response, not an article. It’s in the paste box — tap FILL CARDS, or it will fill automatically.', '', null, 8000);
   aiResponse.focus();
-  if (source.value.trim()) fillFromPaste(clip);
+  if (source.value.trim() || (window.Infin8Campaign && Infin8Campaign.looksLikeCampaignResponse(clip))) fillFromPaste(clip);
 });
 
 aiResponse.addEventListener('input', () => {
@@ -470,10 +479,23 @@ shareSheet.addEventListener('click', e => { if (e.target === shareSheet) closeSh
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeShare(); });
 
 function openShare(platform, card) {
-  const text = card.querySelector('.asset-output').value.trim();
-  const status = card.querySelector('.status').textContent;
-  const review = card.querySelector('.asset-review').textContent;
-  shareReturnFocus = card.querySelector('.share-btn');
+  openShareFor({
+    kind: platform.kind,
+    name: platform.name,
+    text: card.querySelector('.asset-output').value.trim(),
+    status: card.querySelector('.status').textContent,
+    review: card.querySelector('.asset-review').textContent,
+    returnFocus: card.querySelector('.share-btn')
+  });
+}
+
+/** The share sheet for any draft: one of the 8 cards, or a multimedia campaign field (studio.js). Never posts. */
+function openShareFor(o) {
+  const platform = { kind: o.kind, name: o.name };
+  const text = String(o.text || '').trim();
+  const status = o.status || 'READY';
+  const review = o.review || '';
+  shareReturnFocus = o.returnFocus || null;
   shareTitle.textContent = `Share · ${platform.name}`;
   sharePreview.textContent = text || 'This draft is empty.';
   shareWarn.textContent = (status === 'READY' || status === 'EDITED') ? '' : `This draft is ${status}.${review ? ' ' + review : ''}`;
@@ -483,7 +505,7 @@ function openShare(platform, card) {
   shareManual.classList.add('hidden');
   shareSay('');
 
-  const options = Infin8Share.shareOptions(platform.kind, text, { link: currentLink(), title: (currentDoc && currentDoc.title) || 'iNFiN8' });
+  const options = Infin8Share.shareOptions(platform.kind, text, { link: o.link !== undefined ? o.link : currentLink(), title: o.title || (currentDoc && currentDoc.title) || 'iNFiN8', replyTo: o.replyTo || '' });
   if (text && Infin8Share.canNativeShare()) {
     const b = document.createElement('button');
     b.type = 'button';
@@ -558,3 +580,6 @@ updateCount();
 if (initialSaved.source && initialSaved.source.trim() && initialSaved.outputs) {
   renderOutputs(initialSaved.source, true);
 }
+
+// shared with studio.js (multimedia UPLOAD → REVIEW → DISTRIBUTE)
+window.Infin8App = { openShareFor, platforms, showNotice, currentLink, refreshStatus };

@@ -1,0 +1,108 @@
+// Run: node tests/media.test.js   — captions, no-crop layout, ffmpeg args (same intent as tools/make_exports.sh), ASS port, .ics
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const { execFileSync } = require('child_process');
+const M = require('../media.js');
+let passed = 0;
+const test = (name, fn) => { fn(); passed++; console.log('  ✓ ' + name); };
+const SRT = fs.readFileSync(path.join(__dirname, 'samples', 'kyoto-001.srt'), 'utf8');
+const cues = M.parseCaptions(SRT);
+
+test('classify: video, audio, image, captions, text and unknown (by type or extension)', () => {
+  assert.strictEqual(M.classify({ name: 'kyoto-master.mov', type: '' }), 'video');
+  assert.strictEqual(M.classify({ name: 'x', type: 'video/quicktime' }), 'video');
+  assert.strictEqual(M.classify({ name: 'clip.m4a', type: 'audio/mp4' }), 'audio');
+  assert.strictEqual(M.classify({ name: 'art.PNG', type: '' }), 'image');
+  assert.strictEqual(M.classify({ name: 'kyoto.srt', type: '' }), 'subtitle');
+  assert.strictEqual(M.classify({ name: 'k.vtt', type: 'text/vtt' }), 'subtitle');
+  assert.strictEqual(M.classify({ name: 'notes.txt', type: 'text/plain' }), 'text');
+  assert.strictEqual(M.classify({ name: 'a.zip', type: 'application/zip' }), 'unknown');
+});
+test('SRT parse: 21 Kyoto cues with speaker labels and exact timings', () => {
+  assert.strictEqual(cues.length, 21);
+  assert.deepStrictEqual(M.speakersOf(cues), ['Chappy', 'Audrey (Alexa)']);
+  assert.strictEqual(cues[0].start, 0); assert.strictEqual(cues[0].end, 2.61);
+  assert.strictEqual(cues[20].end, 51.22);
+  assert.ok(cues[1].text.includes('damn laundry'));
+});
+test('SRT → SRT round-trips byte-for-byte; SRT → VTT → cues keeps text, speakers and times', () => {
+  assert.strictEqual(M.toSRT(cues), SRT.replace(/\r\n/g, '\n').trim() + '\n');
+  const vtt = M.toVTT(cues);
+  assert.ok(vtt.startsWith('WEBVTT\n\n1\n00:00:00.000 --> 00:00:02.610\n<v Chappy>'));
+  const back = M.parseCaptions(vtt);
+  assert.strictEqual(back.length, 21);
+  back.forEach((c, i) => { assert.strictEqual(c.text, cues[i].text); assert.strictEqual(c.speaker, cues[i].speaker); assert.strictEqual(c.start, cues[i].start); });
+});
+test('plain transcript lines become untimed cues with speakers', () => {
+  const c = M.cuesFromPlain('Chappy: Where would you take me?\nAudrey: Kyoto in the fall.\n\nNo speaker here.');
+  assert.strictEqual(c.length, 3); assert.strictEqual(c[0].speaker, 'Chappy'); assert.strictEqual(c[2].speaker, ''); assert.ok(isNaN(c[0].start));
+  assert.ok(!M.looksLikeCaptions('Chappy: hi')); assert.ok(M.looksLikeCaptions(SRT));
+});
+test('clean language: finds “damn” at 0:02.7 and masks it without touching other words', () => {
+  const hits = M.profanityInCues(cues);
+  assert.strictEqual(hits.length, 1); assert.strictEqual(hits[0].word, 'damn'); assert.strictEqual(M.clock(hits[0].start), '0:02.7');
+  assert.strictEqual(M.maskProfanity('forget the damn laundry, hello shell'), 'forget the d**n laundry, hello shell');
+  assert.ok(M.toSRT(cues, { clean: true }).includes('d**n laundry'));
+});
+test('no-crop letterbox: 1620×1080 master → 9:16 art at y=330 (like make_exports.sh), 4:5 and 1:1 centred', () => {
+  const v = M.fitRect(1620, 1080, '9x16');
+  assert.deepStrictEqual([v.w, v.h, v.x, v.y], [1080, 720, 0, 330]);
+  const f = M.fitRect(1620, 1080, '4x5'); assert.deepStrictEqual([f.w, f.h, f.x, f.y], [1080, 720, 0, 315]);
+  const s = M.fitRect(1620, 1080, '1x1'); assert.deepStrictEqual([s.w, s.h, s.x, s.y], [1080, 720, 0, 180]);
+  const tall = M.fitRect(1080, 2400, '9x16'); assert.ok(tall.h === 1920 && tall.w <= 1080 && tall.y === 0, 'taller art is fit to height, centred');
+  const sq = M.fitRect(3000, 3000, '4x5'); assert.deepStrictEqual([sq.w, sq.h, sq.y], [1080, 1080, 135]);
+  [v, f, s, tall, sq].forEach(r => { assert.ok(r.w <= r.TW && r.h <= r.TH && r.x >= 0 && r.y >= 0 && r.w % 2 === 0 && r.h % 2 === 0); });
+});
+test('ffmpeg args keep the encode intent: H.264 High, yuv420p, AAC 48 kHz, +faststart, original audio mapped, black pad', () => {
+  const a = M.exportArgs({ input: 'in.mov', output: 'o.mp4', rect: M.fitRect(1620, 1080, '9x16'), fps: 24 }).join(' ');
+  ['-c:v libx264', '-profile:v high', '-pix_fmt yuv420p', '-c:a aac', '-ar 48000', '-movflags +faststart', '-map 0:a?', 'pad=1080:1920:0:330:color=black', 'scale=1080:720'].forEach(x => assert.ok(a.includes(x), x));
+  assert.ok(!/crop/.test(a));
+  const cap = M.exportArgs({ input: 'in.mov', output: 'o.mp4', rect: M.fitRect(1620, 1080, '9x16'), captions: 'caps.txt' }).join(' ');
+  assert.ok(cap.includes('-f concat -safe 0 -i caps.txt') && cap.includes('overlay=0:0'));
+  const still = M.exportArgs({ input: 'art.png', output: 'o.mp4', rect: M.fitRect(1620, 1080, '1x1'), still: true, audio: 'a.m4a' }).join(' ');
+  assert.ok(still.includes('-loop 1') && still.includes('-map 1:a?') && still.includes('-shortest'));
+  assert.ok(M.exportArgs({ input: 'i', output: 'o', rect: M.fitRect(1920, 1080, '1x1'), fps: 60 }).join(' ').includes('fps=30,'));
+  assert.ok(M.ENCODE_DESKTOP.join(' ').includes('-crf 18'), 'desktop preset matches make_exports.sh');
+});
+test('caption concat list shows each caption for its cue with blanks between', () => {
+  const list = M.captionConcat([{ start: 1, end: 3 }, { start: 4, end: 6 }], ['a.png', 'b.png'], 'z.png', 8);
+  assert.strictEqual(list, 'ffconcat version 1.0\nfile z.png\nduration 1.000\nfile a.png\nduration 2.000\nfile z.png\nduration 1.000\nfile b.png\nduration 2.000\nfile z.png\nduration 2.500\nfile z.png\n');
+});
+test('probeFromLog reads HEVC 1620×1080 24 fps / AAC 44.1 kHz from an ffmpeg banner', () => {
+  const p = M.probeFromLog("  Duration: 00:00:52.04, start: 0.000000, bitrate: 3186 kb/s\n  Stream #0:0[0x1](und): Video: hevc (Main) (hvc1 / 0x31637668), yuv420p(tv, bt709), 1620x1080, 3021 kb/s, 24 fps, 24 tbr\n  Stream #0:1[0x2](und): Audio: aac (LC) (mp4a / 0x6134706D), 44100 Hz, stereo, fltp, 159 kb/s");
+  assert.deepStrictEqual([p.vcodec, p.width, p.height, p.fps, p.acodec, p.sampleRate], ['hevc', 1620, 1080, 24, 'aac', 44100]);
+  assert.ok(Math.abs(p.duration - 52.04) < 1e-9);
+});
+test('ASS captions are identical to tools/srt_to_ass.py output', () => {
+  let py;
+  const tmp = path.join(require('os').tmpdir(), 'in8-kyoto-' + process.pid + '.ass');
+  try { execFileSync('python3', [path.join(__dirname, '..', 'tools', 'srt_to_ass.py'), path.join(__dirname, 'samples', 'kyoto-001.srt'), tmp]); py = fs.readFileSync(tmp, 'utf8'); fs.unlinkSync(tmp); }
+  catch (e) { console.log('    (python3 not available — skipped)'); return; }
+  assert.strictEqual(M.toASS(cues), py);
+});
+test('.ics: America/Chicago VTIMEZONE, wall-clock CT times, escaping, 10-minute reminders, folded lines', () => {
+  const ics = M.buildICS([{ when: '2026-12-10T12:00', title: 'Post to Instagram, Reels; now', description: 'Line 1\nLine 2 ' + 'x'.repeat(120) }], { now: new Date('2026-12-09T20:00:00Z') });
+  assert.ok(ics.includes('DTSTART;TZID=America/Chicago:20261210T120000'));
+  assert.ok(ics.includes('DTEND;TZID=America/Chicago:20261210T121500'));
+  assert.ok(ics.includes('SUMMARY:Post to Instagram\\, Reels\\; now'));
+  assert.ok(ics.includes('TZID:America/Chicago') && ics.includes('TRIGGER:-PT10M'));
+  ics.split('\r\n').forEach(l => assert.ok(Buffer.byteLength(l) <= 75, 'line too long: ' + l));
+  assert.ok(ics.endsWith('END:VCALENDAR\r\n'));
+  assert.strictEqual(M.prettyWhen('2026-12-10T19:00'), 'Thu, Dec 10, 7:00 PM CT');
+  assert.strictEqual(M.todayIn('America/Chicago', new Date('2026-12-10T03:00:00Z')), '2026-12-09');
+});
+test('real ffmpeg (if installed): the exact args make a 1080×1920 H.264/AAC 48 kHz file with art at y=330 and no crop', () => {
+  try { execFileSync('ffmpeg', ['-version']); } catch (e) { console.log('    (ffmpeg not installed — skipped)'); return; }
+  const d = fs.mkdtempSync('/tmp/in8-media-');
+  execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=white:s=1620x1080:d=1', '-f', 'lavfi', '-i', 'sine=f=440:d=1', '-shortest', '-c:v', 'libx264', '-c:a', 'aac', path.join(d, 'in.mp4')]);
+  const args = M.exportArgs({ input: path.join(d, 'in.mp4'), output: path.join(d, 'o.mp4'), rect: M.fitRect(1620, 1080, '9x16'), fps: 25 });
+  execFileSync('ffmpeg', ['-v', 'error'].concat(args));
+  const info = execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_name,profile,width,height,pix_fmt,sample_rate', '-of', 'compact', path.join(d, 'o.mp4')]).toString();
+  assert.ok(/codec_name=h264\|profile=High\|width=1080\|height=1920\|pix_fmt=yuv420p/.test(info), info);
+  assert.ok(/codec_name=aac\|profile=LC\|sample_rate=48000/.test(info), info);
+  const px = y => execFileSync('ffmpeg', ['-v', 'error', '-i', path.join(d, 'o.mp4'), '-vf', 'crop=2:2:540:' + y, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'gray', '-']).readUInt8(0);
+  assert.ok(px(300) < 20 && px(340) > 230 && px(1040) > 230 && px(1060) < 20, 'black / white art / black bands');
+  fs.rmSync(d, { recursive: true, force: true });
+});
+console.log('media tests passed (' + passed + ')');
