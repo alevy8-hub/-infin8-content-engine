@@ -124,6 +124,72 @@
       return { start: NaN, end: NaN, speaker: b.speaker, text: b.text, order: i };
     }).filter(c => c.text);
   }
+
+  // ---------- machine transcript (in-browser Whisper) → captions ----------
+  /** Word chunks from a transformers.js ASR result ({ chunks: [{ text, timestamp: [s, e] }] }) → [{ text, start, end }]. */
+  function wordsFromAsr(out) {
+    const list = (out && out.chunks) || [];
+    const words = [];
+    list.forEach((c, i) => {
+      const t = c.timestamp || [];
+      const start = Number(t[0]);
+      if (!isFinite(start)) return;
+      let end = t[1] == null ? NaN : Number(t[1]);
+      if (!isFinite(end) || end < start) { const nx = list[i + 1] && list[i + 1].timestamp ? Number(list[i + 1].timestamp[0]) : NaN; end = isFinite(nx) && nx > start ? nx : start + 0.4; }
+      const text = String(c.text || '');
+      if (text.trim()) words.push({ text, start, end });
+    });
+    return words;
+  }
+  /**
+   * Group word timestamps into short caption cues. Each cue starts at its first word and ends at its last word,
+   * so the exported SRT/VTT keeps the transcript's word timing. Breaks at sentence ends, pauses, or length.
+   */
+  function cuesFromWords(words, opts) {
+    const o = Object.assign({ maxWords: 7, maxDur: 3.2, gap: 0.6, minDur: 0.5, maxEnd: Infinity }, opts || {});
+    const cues = []; let cur = [];
+    const flush = () => {
+      if (!cur.length) return;
+      const text = cur.map(w => w.text).join('').replace(/\s+/g, ' ').trim();
+      if (text) cues.push({ start: +cur[0].start.toFixed(2), end: +Math.max(cur[cur.length - 1].end, cur[0].start + o.minDur).toFixed(2), speaker: '', text, words: cur.map(w => ({ text: w.text.trim(), start: w.start, end: w.end })) });
+      cur = [];
+    };
+    words.forEach(w => {
+      if (cur.length) {
+        const last = cur[cur.length - 1];
+        const pause = w.start - last.end > o.gap;
+        const sentence = /[.?!…]["”’)]*$/.test(last.text.trim());
+        const comma = /[,;:—-]$/.test(last.text.trim()) && cur.length >= 4;
+        if (pause || sentence || comma || cur.length >= o.maxWords || w.end - cur[0].start > o.maxDur) flush();
+      }
+      cur.push(w);
+    });
+    flush();
+    for (let i = 0; i < cues.length - 1; i++) if (cues[i].end > cues[i + 1].start) cues[i].end = cues[i + 1].start;
+    cues.forEach(c => { if (c.end > o.maxEnd) c.end = +Math.max(c.start, o.maxEnd).toFixed(2); });
+    return cues;
+  }
+  /** Segment-level fallback ({ chunks: [{ text, timestamp }] } without word timing) → cues. */
+  function cuesFromSegments(out, duration) {
+    const cues = ((out && out.chunks) || []).map(c => ({ start: Number(c.timestamp && c.timestamp[0]), end: c.timestamp && c.timestamp[1] != null ? Number(c.timestamp[1]) : Number(c.timestamp && c.timestamp[0]) + 2, speaker: '', text: String(c.text || '').trim() }))
+      .filter(c => c.text && isFinite(c.start));
+    if (!cues.length && out && out.text && String(out.text).trim()) cues.push({ start: 0, end: duration || 5, speaker: '', text: String(out.text).trim() });
+    return cues;
+  }
+  /** File names that usually mean the edit already has on-screen captions (CapCut auto-captions, karaoke/lyric edits). */
+  function hasOwnCaptionsHint(name) { return /capcut|caption|subtit|karaoke|lyric|\bcc\b/i.test(String(name || '')); }
+  /** Safety net: small speech models sometimes loop one phrase ("I'm locked. I'm locked. …"). True when the output is not a real transcript. */
+  function looksLooped(cues) {
+    if (!cues || !cues.length) return true;
+    const t = cues.map(c => String(c.text || '').toLowerCase().replace(/[^a-z0-9' ]+/g, '').trim());
+    const distinct = new Set(t).size;
+    if (cues.length >= 5 && distinct / cues.length < 0.35) return true;
+    let run = 1;
+    for (let i = 1; i < t.length; i++) { run = t[i] && t[i] === t[i - 1] ? run + 1 : 1; if (run >= 4) return true; }
+    const words = t.join(' ').split(/\s+/).filter(Boolean);
+    if (words.length >= 20 && new Set(words).size / words.length < 0.15) return true;
+    return false;
+  }
   function speakersOf(cues) {
     const seen = [];
     cues.forEach(c => { if (c.speaker && !seen.includes(c.speaker)) seen.push(c.speaker); });
@@ -334,6 +400,7 @@
   function safeName(s) { return String(s || 'infin8').toLowerCase().replace(/\.[a-z0-9]+$/i, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'infin8'; }
 
   return { EXT, extOf, classify, humanSize, LIMITS, parseTime, stamp, clock, parseCaptions, looksLikeCaptions, toSRT, toVTT, cuesFromPlain,
+    wordsFromAsr, cuesFromWords, cuesFromSegments, looksLooped, hasOwnCaptionsHint,
     speakersOf, displayName, applyNames, transcriptText, PROFANITY, findProfanity, maskProfanity, profanityInCues, BG, FORMATS, fitRect, captionBand,
     SPEAKER_GOLD, SPEAKER_WHITE, speakerColour, ENCODE, ENCODE_DESKTOP, layoutFilter, exportArgs, coverArgs, captionConcat, probeFromLog, toASS,
     TZ, buildICS, icsLocal, addMinutes, todayIn, addDays, prettyWhen, safeName };

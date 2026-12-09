@@ -22,8 +22,11 @@
   const CDN = {
     ffmpeg: ['https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.10/dist/umd/', 'https://unpkg.com/@ffmpeg/ffmpeg@0.12.10/dist/umd/'],
     core: ['https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/dist/esm/', 'https://unpkg.com/@ffmpeg/core@0.12.6/dist/esm/'],
-    transformers: 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.0.2',
-    asrModel: 'Xenova/whisper-tiny.en'
+    // v4: word timestamps work across 30 s chunks (3.x returned only the last chunk's words)
+    transformers: 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2',
+    asrModel: 'Xenova/whisper-tiny.en',
+    // full-precision weights (~146 MB, cached after the first run): the 8-bit default loops ("I'm locked. I'm locked…") on music beds
+    asrDtype: 'fp32'
   };
 
   const state = {
@@ -125,6 +128,7 @@
       const a = { id: 'a' + (nextId++), file, kind, name: file.name, size: file.size, url: URL.createObjectURL(file), note: '' };
       state.assets.push(a);
       if (kind === 'video' || kind === 'audio' || kind === 'image') await probeAsset(a);
+      if (kind === 'video' && M.hasOwnCaptionsHint(file.name)) setHasOwnCaptions(true);
       if (kind === 'unknown') a.note = 'Not a media type this app reads — kept for download only.';
     }
     dropSay(msgs.join(' '), msgs.some(m => /too big|slow/.test(m)));
@@ -196,6 +200,16 @@
       list.appendChild(li);
     });
   }
+  // An edit with captions / word highlighting already on screen (CapCut etc.) keeps them: burn-in goes OFF, the clean letterboxed
+  // file is the original edit unchanged apart from the matte black bars, and .srt/.vtt are still exported for the platforms.
+  function setHasOwnCaptions(on) {
+    const has = $('optHasCaps'), burn = $('optBurn'), all = $('optBurnAll');
+    if (!has) return;
+    has.checked = !!on;
+    if (on) { burn.checked = false; all.checked = false; }
+    burn.disabled = !!on; all.disabled = !!on;
+  }
+  if ($('optHasCaps')) $('optHasCaps').addEventListener('change', e => setHasOwnCaptions(e.target.checked));
   const mainVideo = () => state.assets.find(a => a.kind === 'video');
   const mainAudio = () => state.assets.find(a => a.kind === 'audio');
   const mainImage = () => state.assets.find(a => a.kind === 'image');
@@ -597,7 +611,8 @@
 
   function plan() {
     const fmts = selectedFormats();
-    const burn = $('optBurn').checked && timedCues().length > 0;
+    // never stack a second caption layer on an edit that already has its own captions / word highlights
+    const burn = !$('optHasCaps').checked && $('optBurn').checked && timedCues().length > 0;
     const burnAll = burn && $('optBurnAll').checked;
     const jobs = [];
     fmts.forEach(f => {
@@ -842,6 +857,43 @@
   }
 
   // ---------- in-browser transcription (optional; free model from Hugging Face, runs on this device) ----------
+  // Speech model runs in a blob-URL module worker so the page stays responsive (works on htmlpreview and GitHub Pages: no special headers needed).
+  const ASR_WORKER = 'const CDN = ' + JSON.stringify({ t: CDN.transformers }) + ';\n' +
+    'let asr = null;\n' +
+    'self.onmessage = async (e) => {\n' +
+    '  try {\n' +
+    '    const T = await import(CDN.t);\n' +
+    '    T.env.allowLocalModels = false;\n' +
+    '    if (!asr) asr = await T.pipeline("automatic-speech-recognition", e.data.model, { dtype: e.data.dtype, device: "wasm", progress_callback: p => { if (p.status === "progress" && p.total) self.postMessage({ progress: p.file + " " + Math.round(p.loaded / p.total * 100) + "%" }); } });\n' +
+    '    self.postMessage({ progress: "transcribing" });\n' +
+    '    const out = await asr(e.data.pcm, e.data.opts);\n' +
+    '    self.postMessage({ out: { text: out.text, chunks: out.chunks } });\n' +
+    '  } catch (err) { self.postMessage({ error: String(err && err.message || err) }); }\n' +
+    '};\n';
+  let asrWorker = null;
+  function runAsr(pcm, opts, say, duration) {
+    const label = 'Transcribing ' + duration.toFixed(0) + ' s of audio' + (opts.return_timestamps === 'word' ? ' with word timing' : '') + '…';
+    return new Promise((resolve, reject) => {
+      let w;
+      try { w = asrWorker || (asrWorker = new Worker(URL.createObjectURL(new Blob([ASR_WORKER], { type: 'text/javascript' })), { type: 'module' })); }
+      catch (e) { w = null; }
+      if (!w) {
+        // no module workers here: run on the page (it may pause while it works)
+        import(CDN.transformers).then(T => T.pipeline('automatic-speech-recognition', CDN.asrModel, { dtype: CDN.asrDtype }))
+          .then(asr => { say(label); return asr(pcm, opts); }).then(out => resolve({ text: out.text, chunks: out.chunks }), reject);
+        return;
+      }
+      w.onmessage = e => {
+        const d = e.data || {};
+        if (d.progress) say(d.progress === 'transcribing' ? label : 'Loading the speech model… ' + d.progress);
+        else if (d.error) reject(new Error(d.error));
+        else if (d.out) resolve(d.out);
+      };
+      w.onerror = e => { asrWorker = null; reject(new Error(e && e.message || 'speech worker failed')); };
+      w.postMessage({ pcm: pcm.slice(0), model: CDN.asrModel, dtype: CDN.asrDtype, opts });
+    });
+  }
+
   async function transcribe() {
     const src = mainVideo() || mainAudio();
     const btn = $('mmTranscribe');
@@ -872,20 +924,26 @@
         const node = off.createBufferSource(); node.buffer = decoded; node.connect(off.destination); node.start();
         pcm = (await off.startRendering()).getChannelData(0);
       }
-      say('Loading the speech model (Whisper tiny, ~40 MB, once)… this runs on your device; nothing is uploaded.');
-      const T = await import(CDN.transformers);
-      const asr = await T.pipeline('automatic-speech-recognition', CDN.asrModel);
-      say('Transcribing ' + (pcm.length / 16000).toFixed(0) + ' s of audio…');
-      const out = await asr(pcm, { return_timestamps: true, chunk_length_s: 30, stride_length_s: 5 });
-      const cues = (out.chunks || []).map(c => ({ start: c.timestamp[0], end: c.timestamp[1] != null ? c.timestamp[1] : c.timestamp[0] + 2, speaker: '', text: String(c.text || '').trim() })).filter(c => c.text && isFinite(c.start));
-      if (!cues.length && out.text) cues.push({ start: 0, end: pcm.length / 16000, speaker: '', text: out.text.trim() });
-      // small models sometimes loop on one phrase (music beds, overlapping voices) — never pass that off as a transcript
-      const distinct = new Set(cues.map(c => c.text.toLowerCase())).size;
-      if (!cues.length || (cues.length >= 5 && distinct / cues.length < 0.35)) throw new Error('the small in-browser model got stuck repeating “' + (cues[0] ? cues[0].text.slice(0, 40) : '') + '” on this clip, so its output was discarded');
+      say('Loading the speech model (Whisper tiny.en, full precision, ~146 MB the first time, then cached)… it runs on this device; nothing is uploaded.');
+      const duration = pcm.length / 16000;
+      let words = [], out = null;
+      try {
+        out = await runAsr(pcm, { return_timestamps: 'word', chunk_length_s: 30, stride_length_s: 5 }, say, duration);
+        words = M.wordsFromAsr(out);
+      } catch (e) { out = null; }
+      let cues = words.length ? M.cuesFromWords(words, { maxEnd: duration }) : [];
+      let mode = 'word';
+      if (!cues.length || M.looksLooped(cues)) {
+        // fall back to segment timestamps (still timed, just coarser)
+        out = await runAsr(pcm, { return_timestamps: true, chunk_length_s: 30, stride_length_s: 5 }, say, duration);
+        cues = M.cuesFromSegments(out, duration); mode = 'segment';
+      }
+      // safety net: never pass a looping model off as a transcript
+      if (M.looksLooped(cues)) throw new Error('the in-browser model got stuck repeating “' + (cues[0] ? cues[0].text.slice(0, 40) : '') + '” on this clip, so its output was discarded');
       $('mmCaptions').value = M.toSRT(cues);
       onCaptionsChanged();
       say($('mmCapInfo').textContent + ' · Machine transcript: check the words and add speaker names like [Chappy] on the first line of a caption if you want them.');
-      state.transcribed = { cues: cues.length, model: CDN.asrModel };
+      state.transcribed = { cues: cues.length, words: words.length, timing: mode, model: CDN.asrModel + ' (' + CDN.asrDtype + ')' };
     } catch (e) {
       say('Transcription didn’t work here (' + (e && e.message ? e.message : e) + '). Drop an .srt/.vtt (CapCut, YouTube Studio or G STAR) or paste the transcript instead.');
       state.transcribed = { error: String(e && e.message || e) };
