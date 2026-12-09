@@ -66,7 +66,8 @@
     });
     if (step === 'review') refreshReviewEmpty();
     if (step === 'distribute') renderDistribute();
-    if (history.replaceState) history.replaceState(null, '', '#' + step);
+    // full URL, not '#step': htmlpreview sets <base> to raw.githubusercontent.com, and a bare hash would resolve cross-origin and throw
+    try { if (history.replaceState) history.replaceState(null, '', location.href.split('#')[0] + '#' + step); } catch (e) { /* the step still shows */ }
     const nav = $('steps');
     if (nav && nav.getBoundingClientRect().top < 0) nav.scrollIntoView({ block: 'start' });
   }
