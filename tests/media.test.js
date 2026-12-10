@@ -138,4 +138,8 @@ test('AAC audio is stream-copied (never re-encoded) when asked; other audio is s
   const enc = M.exportArgs({ input: 'art.png', output: 'o.mp4', rect: M.fitRect(1080, 1080, '9x16'), still: true, audio: 'a.wav', duration: 10 }).join(' ');
   assert.ok(enc.includes('-c:a aac -b:a 192k -ar 48000') && !enc.includes('-c:a copy'));
 });
+test('mobile 390 px: the asset list can’t push the page wider than the screen (grid track is minmax(0,1fr))', () => {
+  const css = fs.readFileSync(path.join(__dirname, '..', 'styles.css'), 'utf8');
+  assert.ok(/\.asset-list\{[^}]*grid-template-columns:minmax\(0,1fr\)/.test(css));
+});
 console.log('media tests passed (' + passed + ')');
