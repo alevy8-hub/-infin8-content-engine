@@ -106,4 +106,11 @@ test('real ffmpeg (if installed): the exact args make a 1080×1920 H.264/AAC 48 
   assert.ok(px(300) < 20 && px(340) > 230 && px(1040) > 230 && px(1060) < 20, 'black / white art / black bands');
   fs.rmSync(d, { recursive: true, force: true });
 });
+test('AAC audio is stream-copied (never re-encoded) when asked; other audio is still encoded to AAC 48 kHz', () => {
+  const copy = M.exportArgs({ input: 'art.png', output: 'o.mp4', rect: M.fitRect(1080, 1080, '9x16'), still: true, audio: 'a.m4a', duration: 62.7, copyAudio: true });
+  assert.ok(copy.join(' ').includes('-c:a copy') && !copy.includes('-b:a') && !copy.includes('-ar') && !copy.includes('aac'));
+  assert.ok(copy.includes('-c:v') && copy.includes('libx264') && copy.includes('-shortest') && copy.includes('62.7'));
+  const enc = M.exportArgs({ input: 'art.png', output: 'o.mp4', rect: M.fitRect(1080, 1080, '9x16'), still: true, audio: 'a.wav', duration: 10 }).join(' ');
+  assert.ok(enc.includes('-c:a aac -b:a 192k -ar 48000') && !enc.includes('-c:a copy'));
+});
 console.log('media tests passed (' + passed + ')');

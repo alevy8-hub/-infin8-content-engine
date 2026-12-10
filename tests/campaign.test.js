@@ -118,4 +118,10 @@ test('suggested schedule: next-day CT slots, LinkedIn the morning after', () => 
   const s = C.suggestSchedule('2026-12-09');
   assert.strictEqual(s.instagram, '2026-12-10T12:00'); assert.strictEqual(s.x, '2026-12-10T19:00'); assert.strictEqual(s.linkedin, '2026-12-11T08:30');
 });
+test('X post never repeats the same line twice (cold open equal to the exchange question)', () => {
+  const L = require('fs').readFileSync(require('path').join(__dirname, 'samples', 'clip46-launderer-X-original.srt'), 'utf8');
+  const r = C.generateCampaign({ cues: M.parseCaptions(L), link: 'https://x.com/i/spaces/1', title: 'Cappy & Chappy' });
+  const quotes = r.fields.x_post.match(/“[^”]+”/g) || [];
+  assert.strictEqual(new Set(quotes).size, quotes.length, r.fields.x_post);
+});
 console.log('campaign tests passed (' + passed + ')');

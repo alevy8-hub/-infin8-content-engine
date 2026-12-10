@@ -317,7 +317,10 @@
     else args.push('-filter_complex', '[0:v]' + base + ',format=yuv420p[v]', '-map', '[v]');
     const audioIdx = o.still ? (o.audio ? 1 : -1) : 0;
     if (audioIdx >= 0) args.push('-map', audioIdx + ':a?');
-    args.push.apply(args, o.desktop ? ENCODE_DESKTOP : ENCODE);
+    const enc = o.desktop ? ENCODE_DESKTOP : ENCODE;
+    // Audio already AAC → copy the stream bit for bit (no re-encode, nothing altered); anything else is encoded to AAC 48 kHz
+    if (o.copyAudio && audioIdx >= 0) { for (let k = 0; k < enc.length; k++) { if (enc[k] === '-c:a') { k++; continue; } if (enc[k] === '-b:a' || enc[k] === '-ar') { k++; continue; } args.push(enc[k]); } args.push('-c:a', 'copy'); }
+    else args.push.apply(args, enc);
     if (o.still) { args.push('-tune', 'stillimage'); if (o.audio) args.push('-shortest'); if (o.duration || !o.audio) args.push('-t', String(o.duration || 10)); }
     args.push(o.output);
     return args;

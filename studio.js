@@ -689,7 +689,9 @@
     await writeInputs();
     const probe = await ffProbe(inName);
     let duration = probe.duration;
-    if (!video) duration = audName ? (await ffProbe(audName)).duration : 10;
+    let audioProbe = probe;
+    if (!video) { audioProbe = audName ? await ffProbe(audName) : {}; duration = audName ? audioProbe.duration : 10; }
+    const copyAudio = audioProbe.acodec === 'aac';   // AAC in → the same AAC bytes out, never re-encoded
     const sw = probe.width || src.width, shh = probe.height || src.height;
     if (!sw || !shh) throw new Error('Couldn’t read the picture size of ' + src.name + '.');
     state.lastProbe = Object.assign({}, probe, { width: sw, height: shh });
@@ -720,7 +722,7 @@
       };
       ff.on('progress', onProg);
       status(label, i / total);
-      const r = await ffRun(M.exportArgs({ input: inName, output: out, rect, fps: probe.fps, captions: capList, still: !video, audio: audName, duration }));
+      const r = await ffRun(M.exportArgs({ input: inName, output: out, rect, fps: probe.fps, captions: capList, still: !video, audio: audName, duration, copyAudio }));
       ff.off('progress', onProg);
       if (r.code !== 0) throw new Error('ffmpeg stopped while making ' + fmt.label + ': ' + r.log.split(String.fromCharCode(10)).slice(-3).join(' '));
       const data = await ff.readFile(out);
@@ -728,7 +730,7 @@
       const coverT = defaultCoverTime(duration);
       const info = await inspectVideo(blob, job.captions ? null : coverT, fmt.w, fmt.h);
       addExport(job.key, blob, { name: b + '_' + job.fmt + '_' + fmt.w + 'x' + fmt.h + (job.captions ? '_CAPTIONED' : '') + '.mp4', type: 'video',
-        w: info.width || fmt.w, h: info.height || fmt.h, duration: info.duration || duration, codec: 'H.264 High · AAC 48 kHz · fast start', label: fmt.label + (job.captions ? ' · captions burned in' : '') + ' · ' + fmt.use, rect });
+        w: info.width || fmt.w, h: info.height || fmt.h, duration: info.duration || duration, codec: 'H.264 High · ' + (copyAudio ? 'original AAC audio, copied unchanged' : 'AAC 48 kHz') + ' · fast start', label: fmt.label + (job.captions ? ' · captions burned in' : '') + ' · ' + fmt.use, rect });
       if (info.cover) addExport('cover-' + job.fmt, info.cover, { name: b + '_cover_' + fmt.w + 'x' + fmt.h + '.jpg', type: 'image', w: fmt.w, h: fmt.h, label: 'Cover at ' + coverT.toFixed(1) + ' s · ' + fmt.label });
       i++;
       renderOutputs();

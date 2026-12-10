@@ -191,7 +191,8 @@
     // X — the exchange, original words (kept as said), link in the reply
     {
       const parts = [];
-      if (a.coldOpen && (!ex || a.coldOpen !== ex.q)) parts.push({ text: q(a.coldOpen.text), optional: true });
+      if (a.coldOpen && (!ex || (a.coldOpen !== ex.q && keyOf(a.coldOpen.text) !== keyOf(ex.q.text)))) parts.push({ text: q(a.coldOpen.text), optional: true });
+      if (parts.length && a.coldOpen) used.add(keyOf(a.coldOpen.text));   // never quote the same line twice
       if (ex) {
         parts.push((said(ex.q) ? said(ex.q) + ': ' : '') + q(ex.q.text) + '\n' + (said(ex.a) ? said(ex.a) + ': ' : '') + q(ex.a.text));
         used.add(keyOf(ex.q.text)); used.add(keyOf(ex.a.text));
