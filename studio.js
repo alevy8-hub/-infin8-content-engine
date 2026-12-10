@@ -48,7 +48,7 @@
     const fields = state.campaign ? state.campaign.fields : null;
     const edited = state.campaign ? state.campaign.edited || {} : {};
     try {
-      localStorage.setItem(MEDIA_KEY, JSON.stringify({ title: $('mmTitle').value, tags: $('mmTags').value, captions: $('mmCaptions').value, names: state.names,
+      localStorage.setItem(MEDIA_KEY, JSON.stringify({ title: $('mmTitle').value, tags: $('mmTags').value, hook: $('mmHook').value, captions: $('mmCaptions').value, names: state.names,
         fields, edited, origin: state.campaign && state.campaign.origin, schedule: state.schedule, done: state.done, xPostLink: state.xPostLink }));
     } catch (e) { /* storage full or blocked */ }
   }
@@ -241,7 +241,7 @@
     save();
   }
   $('mmCaptions').addEventListener('input', onCaptionsChanged);
-  ['mmTitle', 'mmTags'].forEach(id => $(id).addEventListener('input', save));
+  ['mmTitle', 'mmTags', 'mmHook'].forEach(id => $(id).addEventListener('input', save));
 
   function renderSpeakers() {
     const box = $('mmSpeakers');
@@ -263,7 +263,7 @@
   }
 
   function campaignInput() {
-    return { cues: state.cues, names: state.names, title: $('mmTitle').value, hashtags: $('mmTags').value, notes: $('source').value, link: App.currentLink ? App.currentLink() : '' };
+    return { cues: state.cues, names: state.names, title: $('mmTitle').value, hashtags: $('mmTags').value, hook: $('mmHook').value, notes: $('source').value, link: App.currentLink ? App.currentLink() : '' };
   }
 
   $('mmCreate').addEventListener('click', () => {
@@ -310,7 +310,7 @@
     state.assets.forEach(a => URL.revokeObjectURL(a.url));
     Object.values(state.exports).forEach(x => x.url && URL.revokeObjectURL(x.url));
     Object.assign(state, { assets: [], cues: [], names: {}, campaign: null, analysis: null, exports: {}, schedule: {}, done: {}, xPostLink: '' });
-    $('mmTitle').value = ''; $('mmTags').value = ''; $('mmCaptions').value = '';
+    $('mmTitle').value = ''; $('mmTags').value = ''; $('mmHook').value = ''; $('mmCaptions').value = '';
     localStorage.removeItem(MEDIA_KEY);
     renderAssets(); onCaptionsChanged(); renderCampaign(); renderOutputs(); dropSay('');
   });
@@ -1081,6 +1081,7 @@
   const saved = loadSaved();
   if (saved.title) $('mmTitle').value = saved.title;
   if (saved.tags) $('mmTags').value = saved.tags;
+  if (saved.hook) $('mmHook').value = saved.hook;
   if (saved.names) state.names = saved.names;
   if (saved.schedule) state.schedule = saved.schedule;
   if (saved.done) state.done = saved.done;

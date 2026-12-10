@@ -124,4 +124,82 @@ test('X post never repeats the same line twice (cold open equal to the exchange 
   const quotes = r.fields.x_post.match(/“[^”]+”/g) || [];
   assert.strictEqual(new Set(quotes).size, quotes.length, r.fields.x_post);
 });
+
+// ---------- v0.8: line scoring, creator hook, regression ----------
+const LSRT = M.parseCaptions(fs.readFileSync(path.join(__dirname, 'samples', 'clip46-launderer-X-original.srt'), 'utf8'));
+const LNOTES = 'Cappy & Chappy is DJ ALEVY8’s unscripted human + AI show. This clip shows the spontaneous comedy, chemistry and unexpected humor that come out of an unscripted conversation between a human and an AI. Entertainment comes first. The goal is to humanize AI through laughter.';
+const LIN = { cues: LSRT, title: 'Captain the Launderer — Cappy & Chappy EP001', link: LINK, notes: LNOTES };
+const LIST_LINE = 'You went to do laundry and somehow founded a media company, declared war on a coconut, attempted to get your XO laid and launched a live broadcast.';
+const lr = C.generateCampaign(LIN);
+const lh = C.generateCampaign(Object.assign({ hook: 'Permission to roast my ass' }, LIN));
+const SETUP = ['All right, that was not what I was expecting.', 'Stop blaming yourself, number one.', 'Number two, I think I know what it is.', 'Switching to that frame, pulling it together.', 'Now tell me straight'];
+test('line scoring: the escalating list is the top line; setup, filler and directives are not in the top picks', () => {
+  const top = lr.analysis.quotables.slice(0, 5).map(s => s.text);
+  assert.strictEqual(top[0], LIST_LINE);
+  assert.ok(top.includes('Even the plumbing has had enough of your side quests.') && top.includes("I'm an air traffic controller for entrepreneurial ambitions."));
+  SETUP.forEach(x => assert.ok(!top.some(t => t.startsWith(x)), 'setup line in top 5: ' + x));
+  const sc = lr.analysis.scoreByKey;
+  assert.ok(sc[Object.keys(sc).find(k => k.startsWith('you went to do laundry'))] > 12);
+  const why = lr.analysis.scored[0].why.join(' ');
+  ['list of', 'direct address', 'accusation'].forEach(x => assert.ok(why.includes(x), why));
+});
+test('line scoring: flagged / uncertain lines are held back for review and never quoted anywhere', () => {
+  assert.ok(lr.analysis.pendingLines.some(s => /launderer\?/.test(s.text)));
+  assert.ok(!lr.analysis.quotables.some(s => /launderer\?/.test(s.text)));
+  [lr, lh].forEach(r => C.FIELD_IDS.forEach(k => assert.ok(!/launderer\?|\[launderer|fucking|f\*cking/i.test(r.fields[k]), k + ': ' + r.fields[k])));
+  assert.strictEqual(C.lineScore({ text: 'Captain, the [launderer?].' }, {}).flagged, true);
+  assert.ok(C.isFlagged('[inaudible] something') && C.isFlagged('and the [launderer?') && !C.isFlagged('plain line, fine.'));
+});
+test('line scoring: units — list beats fragment, filler opener and directive lose points, hook words add', () => {
+  const sc = (t, ctx) => C.lineScore({ text: t }, ctx || {}).score;
+  assert.ok(sc('Kyoto, jazz, zero capes, zero spreadsheets.') > sc('Locked in.'));
+  assert.ok(sc('You went to do laundry and somehow founded a media company, declared war on a coconut and launched a live broadcast.') > sc('That was fun to do today.'));
+  assert.ok(sc('All right, that was not what I was expecting.') < sc('And then the water quit in protest.'));
+  assert.ok(sc('Now tell me straight, what did you want to get done 30 minutes ago?') < 0);
+  assert.ok(sc('You will find the coconut soon enough.', { hookStems: new Set(['cocon']) }) > sc('You will find the coconut soon enough.', {}));
+});
+test('without any hook the engine’s own first drafts already pick the strong lines (no setup lines quoted)', () => {
+  const F = lr.fields;
+  assert.ok(F.x_post.includes(LIST_LINE), F.x_post);
+  [F.x_post, F.instagram, F.tiktok, F.youtube_title, F.fb_personal].forEach(t => SETUP.forEach(x => assert.ok(!t.includes(x), 'setup in: ' + t)));
+  assert.ok(F.instagram.includes('plumbing') && F.tiktok.includes('air traffic'));
+  C.FIELD_IDS.forEach(k => assert.ok(lr.checks[k].ok, k + ': ' + lr.checks[k].issues.join(' | ')));
+});
+test('creator hook: every platform is built around it, masked (a**), in its own format, with the AI named and the line from the transcript', () => {
+  const F = lh.fields;
+  C.FIELD_IDS.filter(k => k !== 'x_reply').forEach(k => assert.ok(F[k].includes('Permission to roast my a**'), k + ': ' + F[k]));
+  C.FIELD_IDS.forEach(k => { assert.ok(lh.checks[k].ok, k + ': ' + lh.checks[k].issues.join(' | ')); assert.ok(!/roast my ass/i.test(F[k]), k + ' unmasked'); });
+  assert.ok(F.x_post.startsWith('I gave my AI one instruction: “Permission to roast my a**.”') && F.x_post.includes(LIST_LINE) && !/https?:/.test(F.x_post) && S.xLength(F.x_post) <= 280);
+  assert.ok(F.x_reply.includes(LINK));
+  assert.ok(F.instagram.split('\n')[0].length <= 125 && /link in bio/i.test(F.instagram) && !/https?:/.test(F.instagram) && F.instagram.includes('Apparently, Chappy took that personally'));
+  assert.ok(/link in bio/i.test(F.tiktok) && F.tiktok.includes('Watch what Chappy does with it.'));
+  assert.ok(F.youtube_title.endsWith('#Shorts') && F.youtube_title.length <= 100 && !/\n/.test(F.youtube_title));
+  assert.ok(F.youtube_desc.includes(LINK) && F.linkedin.includes(LINK) && F.fb_page.includes(LINK) && F.fb_personal.includes(LINK));
+  assert.ok(F.linkedin.includes('The goal is to humanize AI through laughter.') && !/😂/.test(F.linkedin), 'LinkedIn stays professional');
+  assert.ok(/One prompt\. Zero scripts\./.test(F.instagram), 'unscripted is said only because the notes say it');
+  assert.ok(!lh.analysis.quotables.some(s => /permission to roast/i.test(s.text)), 'the prompt is the hook, never a quote');
+  const heard = norm(LSRT.map(c => c.text).join(' ').replace(/\*/g, ''));
+  (F.x_post.match(/“[^”]+”/g) || []).slice(1).forEach(qt => assert.ok(heard.includes(norm(qt.replace(/[“”]/g, ''))), 'quote not in transcript: ' + qt));
+  assert.ok(F.fb_personal.length <= 600 && F.fb_page.length <= 2000 && F.linkedin.length <= 3000);
+});
+test('creator hook: brand spelling is exact, and with no AI context and no “unscripted” the claims are not made', () => {
+  const F = lh.fields;
+  C.FIELD_IDS.forEach(k => assert.ok(!/cappy and chappy|infin8\b(?<!iNFiN8)/i.test(F[k].replace(/#\w+/g, '')), k));
+  const bare = C.generateCampaign({ cues: M.parseCaptions('1\n00:00:00,000 --> 00:00:03,000\nA lantern, a ladder, and a very small dragon.\n\n2\n00:00:03,100 --> 00:00:05,000\nThat escalated quickly.'), hook: 'Surprise me', link: LINK });
+  assert.ok(bare.fields.x_post.startsWith('One prompt: “Surprise me.”') && !/AI|Zero scripts|took that personally/.test(bare.fields.x_post), bare.fields.x_post);
+  assert.ok(!bare.fields.fb_personal.includes('AI'), bare.fields.fb_personal);
+});
+test('regression (Kyoto): same exchange, same X post and the same strong lines as before; hook field is optional', () => {
+  assert.ok(F.x_post.includes('“Kyoto in the fall, hands down.”') && F.x_post.startsWith('“So forget the calendar'));
+  const top = r.analysis.quotables.slice(0, 5).map(s => s.text);
+  ['No spreadsheets, no capes, just Kyoto and jazz.', 'Simple, stunning, and zero spreadsheets allowed.', 'Kyoto, jazz, zero capes, zero spreadsheets.'].forEach(x => assert.ok(top.includes(x), x));
+  assert.ok(F.tiktok.includes('Wait for Audrey’s answer') && F.fb_personal.includes('Kyoto, jazz, zero capes, zero spreadsheets.'));
+  assert.ok(!r.analysis.hook);
+});
+test('AI brief carries the hook and the punchline rule; the page has the optional HOOK field wired in', () => {
+  const b = C.buildCampaignBrief(Object.assign({ hook: 'Permission to roast my ass' }, LIN));
+  assert.ok(b.includes('CREATOR HOOK / PROMPT') && b.includes('Permission to roast my ass') && /PUNCHLINE/.test(b) && /flagged or uncertain/.test(b));
+  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8'), js = fs.readFileSync(path.join(__dirname, '..', 'studio.js'), 'utf8');
+  assert.ok(/id="mmHook"/.test(html) && /hook: \$\('mmHook'\)\.value/.test(js) && /saved\.hook/.test(js));
+});
 console.log('campaign tests passed (' + passed + ')');

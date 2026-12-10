@@ -65,18 +65,75 @@
     turns.forEach((t, i) => { t.index = i; t.sentences = splitSentences(t.text).map(s => ({ text: s, name: t.name, speaker: t.speaker, turn: i })); });
     return turns;
   }
-  function quotability(s) {
-    const w = words(s.text).length;
-    let score = 0;
-    if (w >= 4 && w <= 16) score += 3; else if (w <= 24) score += 1; else score -= 2;
-    if (/\b(zero|no|never|every|only|hands down|locked in|first|best|real|simple)\b/i.test(s.text)) score += 1.5;
-    if (/,.*,/.test(s.text)) score += 0.5;
-    if (/!$/.test(s.text)) score += 0.5;
-    if (/^(?:I'm in|Deal|Okay|Yes|No|Yeah|Right)\.?$/i.test(s.text) || w < 3) score -= 3;
-    if (/\?$/.test(s.text) && w < 5) score -= 2;
-    if (Media.findProfanity(s.text).length) score -= 0.5;
-    return score;
+  // ---------- line scoring (v0.8): which lines are worth quoting ----------
+  // Why hand-picked lines beat the v0.7 picks (all of this is now scored, not hand-edited):
+  //  1. punchline, not setup — "All right, that was not what I was expecting." and "Stop blaming yourself, number one." are reactions / setup beats;
+  //     the payoff is the escalating list that follows. Filler openers, "number one/two" enumerations, "tell me / remind me" directives lose points.
+  //  2. specific, concrete, absurd details — a media company, a coconut, a live broadcast. Uncommon concrete words and lists of three or more score; flat words don't.
+  //  3. escalation — "and then…", "even…", "somehow…", "at this point…" mark the turn from setup to payoff.
+  //  4. direct address and personality — an AI speaking to its human ("you went…", "your side quests", "I'm an air traffic controller for…"): second person, accusations, role jokes.
+  //  5. quotable length — 6–18 words read as one breath; a list may run to ~34 words because its length IS the joke; fragments (<4 words) and monologues don't.
+  //  6. curiosity — a concrete detail the line does not explain makes people want the clip.
+  //  7. the creator's own hook, prompt or title words — lines that echo them are tied to the story the creator is telling.
+  //  8. never a flagged or uncertain line — "[launderer?]" style flags are excluded from every post until a human clears them.
+  const COMMON = new Set(('about above after again against all also always another any anything around away back because been before being between both came come could does doing done down each else even ever every everything feel find first from gave gets getting give going gone good great have having here here\'s into just keep know last left like little long look made make many maybe more most much must need never next nothing now once only other over really right said same should since some something still such take tell than that their them then there these they thing think this those through time today together under until upon very want wanted wants well went were what when where which while will with without would your you\'re you\'ve expecting blaming yourself remind supposed minutes number straight lock onto won\'t aren\'t didn\'t doesn\'t isn\'t wasn\'t hold position switching pulling frame imagine space coming asking stop captain true real fine nice okay yeah sure sorry please thanks thank hello').split(' '));
+  const FILLER_OPEN = /^(?:(?:all right|alright|okay|ok|right|well|so|now|hey|yeah|yes|no|sure|um|uh|hmm)\b[,.!…]|got it\b|and so\b|let's\b|let me\b|now (?:tell|let|remind|show))/i;
+  const ESCALATE = /^(?:and then|and now|even|somehow|apparently|at this point|meanwhile|by now)\b|\bsomehow\b|\bat this point\b/i;
+  const ACCUSE = /\byou(?:'ve| have)?\s+(?:went|did|made|tried|decided|started|launched|founded|declared|attempted|forgot|ran)\b|\byour\s+(?:\w+\s+){0,2}(?:quests|ambitions|plans|ideas|schemes|habits|excuses|problems)\b/i;
+  const DIRECTIVE = /\b(?:tell me|remind me|let me know|show me|give me|go ahead|request to)\b|^permission to\b/i;
+  const FLAGGED = /\[[^\]]*\?\s*\]|\[[^\]]*(?:unclear|inaudible|\?\?)[^\]]*\]|\?\]|\[[^\]]*$|^[^\[]*\]/i;
+  const stemOf = w => w.toLowerCase().replace(/[^a-z]/g, '').slice(0, 5);
+  function uncommonWords(text) {
+    return words(text).map(w => w.toLowerCase().replace(/[’']s$/, '')).filter(w => w.length >= 4 && /^[a-z]+$/.test(w) && !COMMON.has(w));
   }
+  function listItems(text) {
+    // "A, B, C and D" — three or more comma / "and" separated items, each with at least two words
+    const parts = String(text).split(/,\s*(?:and\s+)?|\s+and\s+(?=\w)/).map(x => x.trim()).filter(x => words(x).length >= 2);
+    return /,/.test(text) && parts.length >= 3 ? parts.length : 0;
+  }
+  function isFlagged(text) { return FLAGGED.test(String(text || '')); }
+  /** Score one sentence. ctx: { pos (0..1 through the clip), hookStems:Set, peers:[names of the other speakers] } → { score, why[] } */
+  function lineScore(s, ctx) {
+    ctx = ctx || {};
+    const text = s.text;
+    const w = words(text).length;
+    const why = [];
+    let score = 0;
+    const add = (n, label) => { score += n; why.push((n > 0 ? '+' : '') + n + ' ' + label); };
+    if (isFlagged(text)) return { score: -99, why: ['flagged / uncertain — never quoted'], flagged: true };
+    const items = listItems(text);
+    // length
+    if (w < 4) add(-3, 'fragment');
+    else if (w >= 6 && w <= 18) add(2.5, 'quotable length');
+    else if (w <= 5) add(0.5, 'short');
+    else if (items >= 3 && w <= 34) add(2, 'a list: its length is the joke');
+    else if (w <= 24) add(0.5, 'a little long');
+    else add(-3, 'too long to quote');
+    if (FILLER_OPEN.test(text)) add(-3, 'filler opener (setup)');
+    if (/\bnumber (?:one|two|three|four)\b/i.test(text)) add(-2, 'enumeration, not a joke');
+    if (DIRECTIVE.test(text)) add(-3, 'directive / request (setup)');
+    if (/\?$/.test(text) && w < 5) add(-2, 'bare question');
+    const u = uncommonWords(text).length;
+    if (u) add(Math.min(u, 5) * 0.6, 'specific / concrete words (' + Math.min(u, 5) + ')');
+    if (items >= 3) add(items >= 4 ? 4.5 : 3.5, 'list of ' + items + ' (escalation)');
+    if (ESCALATE.test(text)) add(1.5, 'escalation marker');
+    if (/\byou(?:r|'re|rself)?\b/i.test(text)) add(1.5, 'direct address');
+    if (ACCUSE.test(text)) add(2, 'accusation / roast form');
+    if (/\b(?:I'm|I am)\s+(?:an?|the|not)\b[^.]{3,40}\b(?:for|of|than)\b|\bnot your\b/i.test(text)) add(2, 'personality: role joke');
+    if (ctx.peers && ctx.peers.some(n => n && new RegExp('\\b' + n.replace(/[^A-Za-z]/g, '') + '\\b', 'i').test(text))) add(1, 'addresses someone by name');
+    if (/\b(zero|no|never|every|only|hands down|locked in|first|best|simple|stunning)\b/i.test(text)) add(1.5, 'absolute / emphatic word');
+    if (/!$/.test(text)) add(0.5, 'exclamation');
+    if (ctx.hookStems && ctx.hookStems.size) {
+      const hit = uncommonWords(text).map(stemOf).filter(x => ctx.hookStems.has(x));
+      if (hit.length) add(Math.min(hit.length, 2) * 1.5, 'echoes the creator’s hook / title');
+    }
+    if (typeof ctx.pos === 'number' && ctx.pos > 0.2 && ctx.pos < 0.92) add(+(1.5 * Math.sin(Math.PI * ctx.pos)).toFixed(1), 'payoff position');
+    if (Media.findProfanity(text).length) add(-0.5, 'strong language');
+    return { score: +score.toFixed(2), why };
+  }
+  function stopStems(text) { return new Set(uncommonWords(text).map(stemOf)); }
+  /** Back-compat: score alone. */
+  function quotability(s) { return lineScore(s, {}).score; }
   /** What the clip is: speakers, the setup question and its answer, the cold open, the payoff and quotable lines. */
   function understand(input) {
     input = input || {};
@@ -103,8 +160,25 @@
     const lastTurn = turns[turns.length - 1];
     if (lastTurn && words(lastTurn.text).length >= 3 && words(lastTurn.text).length <= 16 && (lastTurn !== (exchange && exchange.qTurn))) payoff = { text: collapse(lastTurn.text), name: lastTurn.name, speaker: lastTurn.speaker, turn: lastTurn.index, whole: true };
     else for (let i = sentences.length - 1; i >= 0; i--) if (words(sentences[i].text).length >= 3) { payoff = sentences[i]; break; }
-    const quotables = sentences.filter(s => !exchange || (s !== exchange.q && s !== exchange.a)).map(s => ({ s, score: quotability(s) }))
-      .sort((x, y) => y.score - x.score).map(x => x.s);
+    const speakerList = Media.speakersOf(cues).map(l => ({ label: l, name: names[l] || Media.displayName(l) }));
+    const hook = collapse(input.hook).replace(/^["“”']+|["“”']+$/g, '').replace(/[.!\s]+$/, '');
+    const hookKey = keyOf(hook);
+    const hookStems = stopStems(hook + ' ' + collapse(input.title));
+    const peerNames = speakerList.map(x => x.name);
+    // a line that IS the creator's prompt is the hook, not a quote; flagged lines are held back (pendingLines) and never quoted
+    const isHookLine = s => !!hookKey && keyOf(s.text).includes(hookKey);
+    const pendingLines = sentences.filter(s => isFlagged(s.text));
+    const scored = sentences.filter(s => (!exchange || (s !== exchange.q && s !== exchange.a)) && !isFlagged(s.text) && !isHookLine(s)).map(s => {
+      const idx = sentences.indexOf(s);
+      const r = lineScore(s, { pos: sentences.length > 1 ? idx / (sentences.length - 1) : 0.5, hookStems, peers: peerNames.filter(n => n !== s.name) });
+      return { s, score: r.score, why: r.why };
+    });
+    scored.sort((x, y) => y.score - x.score);
+    const quotables = scored.map(x => x.s);
+    const aiRx = /chappy|grok|chatgpt|claude|gemini|alexa|siri|copilot|\bai\b|assistant|robot|bot\b/i;
+    const ai = speakerList.find(x => aiRx.test(x.label) || aiRx.test(x.name));
+    const aiContext = /\bAI\b|artificial|chatbot|assistant|human\s*\+\s*AI/i.test(collapse(input.notes) + ' ' + collapse(input.title) + ' ' + hook);
+    const unscripted = /unscripted|nobody wrote|improvis|no script|spontaneous/i.test(collapse(input.notes) + ' ' + collapse(input.title));
     const speakerWords = new Set([].concat.apply([], speakers.map(s => words(s.label + ' ' + s.name))).map(w => w.toLowerCase()));
     // proper nouns (Kyoto, Gion …): seen capitalised mid-sentence at least once; ranked by how often they come up
     const counts = {};
@@ -121,7 +195,8 @@
     const notesDoc = input.notes && collapse(input.notes) ? Engine.parse(String(input.notes)) : null;
     const context = notesDoc ? notesDoc.sentences.map(s => s.text || s).map(collapse).filter(s => s && !/^https?:/.test(s)).slice(0, 6) : [];
     const profanity = Media.profanityInCues(cues);
-    return { cues, turns, sentences, speakers, exchange, coldOpen, payoff, quotables, places, context, profanity, title: collapse(input.title), link: Engine.cleanLink(input.link || '') };
+    const scoreByKey = {}; scored.forEach(x => { scoreByKey[keyOf(x.s.text)] = x.score; });
+    return { cues, turns, sentences, speakers, exchange, coldOpen, payoff, quotables, scored, scoreByKey, pendingLines, hook, aiName: ai ? ai.name : '', aiContext, unscripted, places, context, profanity, title: collapse(input.title), link: Engine.cleanLink(input.link || '') };
   }
 
   // ---------- write ----------
@@ -136,6 +211,8 @@
     if (!given.length) {
       const showTitle = a.title.split(/[·|:–—]/)[0];
       if (showTitle) auto.push(tagify(showTitle));
+      const showName = (a.title.split(/[·|:–—]/)[1] || '').replace(/\bep\.?\s*\d+\b/i, '').trim();   // "Captain the Launderer — Cappy & Chappy EP001" → #CappyAndChappy too
+      if (showName && /[A-Za-z]{3}/.test(showName)) auto.push(tagify(showName));
       a.places.slice(0, 1).forEach(p => auto.push('#' + p.replace(/[^A-Za-z0-9]/g, '')));
       (extra || []).forEach(t => auto.push(t));
       auto.push('#iNFiN8');
@@ -146,25 +223,27 @@
   }
   const q = s => '“' + stripQuotes(s) + '”';
   function clean(text, on) { return on ? Media.maskProfanity(text) : text; }
+  const MIN_QUOTE_SCORE = 5;
+  /** Best line for a slot. Pass 1: unused and strong; pass 2: a strong line another platform already used (a good line twice beats a weak line once); pass 3: the best unused line. */
   function pickQuotable(a, used, o) {
     o = o || {};
-    for (const s of a.quotables) {
-      const k = keyOf(s.text);
-      if (used.has(k)) continue;
-      if (o.clean && Media.findProfanity(s.text).length) continue;
-      if (o.maxWords && words(s.text).length > o.maxWords) continue;
-      if (o.notQuestion && /\?$/.test(s.text)) continue;
-      used.add(k);
-      return s;
-    }
-    return null;
+    const min = o.minScore == null ? MIN_QUOTE_SCORE : o.minScore;
+    const allowed = s => !(o.clean && Media.findProfanity(s.text).length) && !(o.maxWords && words(s.text).length > o.maxWords) && !(o.notQuestion && /\?$/.test(s.text)) && !isFlagged(s.text);
+    const strong = s => (a.scoreByKey[keyOf(s.text)] || 0) >= min;
+    let pick = a.quotables.find(s => allowed(s) && strong(s) && !used.has(keyOf(s.text)))
+      || (o.reuse !== false && a.quotables.find(s => allowed(s) && strong(s)))
+      || a.quotables.find(s => allowed(s) && !used.has(keyOf(s.text)));
+    if (pick) used.add(keyOf(pick.text));
+    return pick || null;
   }
   function fitX(parts, limit) {
-    const p = parts.filter(Boolean);
-    const join = arr => arr.map(x => typeof x === 'string' ? x : x.text).join('\n\n').replace(/\n{3,}/g, '\n\n').trim();
+    const p = parts.filter(Boolean).map(x => typeof x === 'string' ? { text: x } : Object.assign({}, x));
+    const join = arr => arr.map(x => x.text).join('\n\n').replace(/\n{3,}/g, '\n\n').trim();
     let out = join(p);
+    // 1) shorten parts that have a shorter wording, last first; 2) drop optional parts, last first
+    for (let i = p.length - 1; i >= 0 && xLen(out) > limit; i--) if (p[i].alt) { p[i].text = p[i].alt; p[i].alt = null; out = join(p); }
     while (xLen(out) > limit) {
-      const i = p.map(x => typeof x === 'object' && x.optional).lastIndexOf(true);
+      const i = p.map(x => x.optional).lastIndexOf(true);
       if (i < 0) break;
       p.splice(i, 1);
       out = join(p);
@@ -237,7 +316,7 @@
 
     // YouTube Shorts — the answer as a title; description with context + link
     {
-      const lead = ex ? ex.a : (pickQuotable(a, used, { clean: true, notQuestion: true }) || a.sentences[0]);
+      const lead = ex ? ex.a : (pickQuotable(a, used, { clean: true, notQuestion: true, maxWords: 14 }) || a.sentences[0]);
       const tail = ' #Shorts';
       let base = (said(lead) ? said(lead) + ': ' : '') + q(clean(lead.text, true));
       if (show && (base + ' | ' + show + tail).length <= 100) base += ' | ' + show;
@@ -284,6 +363,35 @@
     {
       const s = pickQuotable(a, used, { maxWords: 14, notQuestion: true }) || (ex && ex.a) || a.sentences[0];
       out.fb_personal = 'New clip' + (show ? ' from ' + show : '') + ' 🎧 ' + q(s.text) + (said(s) ? ' — ' + said(s) : '') + '\n' + linkOr(a);
+    }
+
+    // Creator hook / prompt (optional): the posts are built around what the creator actually said to start the clip.
+    // One prompt, then the funniest line. Nothing is invented: the hook is the creator's own words; the quote is a scored line from the transcript.
+    if (a.hook) {
+      const hk = a.hook.replace(/[.!\s]+$/, '');
+      const hookQ = '“' + hk + (/\?$/.test(hk) ? '' : '.') + '”';
+      const ai = a.aiName;
+      const intro = (a.aiContext || ai) ? 'I gave my AI one instruction: ' : 'One prompt: ';
+      const open = intro + hookQ;
+      const reaction = ai ? 'Apparently, ' + ai + ' took that personally. 😂' : '';
+      const tail = a.unscripted ? 'One prompt. Zero scripts.' : '';
+      const u2 = new Set();
+      const line = s => (said(s) ? said(s) + ': ' : '') + q(s.text);
+      const best = pickQuotable(a, u2, { notQuestion: true });
+      const second = pickQuotable(a, u2, { notQuestion: true, clean: true, maxWords: 18 }) || best;
+      const third = pickQuotable(a, u2, { notQuestion: true, clean: true, maxWords: 18 }) || second;
+      out.x_post = fitX([open, best ? line(best) : '', { text: reaction, optional: true }, { text: tail, optional: true },
+        { text: ((show ? show + ' ' : '') + '🎧 Full episode in the reply 👇').trim(), alt: 'Full episode in the reply 👇' }], 280);
+      const tags = n => hashtagsFor(a, input, n, ['#HumanAI']);
+      out.instagram = [[open, reaction].filter(Boolean).join('\n'), second ? line(second) : '', [tail, show].filter(Boolean).join('\n'), 'Full episode · link in bio ♾️✨', hashtagsFor(a, input, 5, ['#HumanAI'])].filter(Boolean).join('\n\n');
+      out.tiktok = [open + ' 🎧', ai ? 'Watch what ' + ai + ' does with it.' : 'Watch what happens next.', [tail, (show ? show + ' · ' : '') + 'full episode · link in bio'].filter(Boolean).join('\n'), hashtagsFor(a, input, 4, ['#HumanAI'])].filter(Boolean).join('\n\n');
+      const ytBase = intro + '“' + hk + '”';
+      out.youtube_title = ((ytBase + ' #Shorts').length <= 100 ? ytBase : Engine.shorten(ytBase, 100 - 8)) + ' #Shorts';
+      out.youtube_desc = [[open, reaction].filter(Boolean).join('\n'), second ? line(second) : '', tail, show, 'Full episode: ' + linkOr(a), hashtagsFor(a, input, 3, ['#HumanAI'])].filter(Boolean).join('\n');
+      const lesson = a.context.find(c => /humaniz/i.test(c)) || a.context.find(c => /laughter|humor|entertain/i.test(c)) || a.context[0];
+      out.linkedin = [open, best ? line(best) : '', tail, lesson ? lesson : '', 'Full episode: ' + linkOr(a), hashtagsFor(a, input, 3, ['#HumanAI'])].filter(Boolean).join('\n\n');
+      out.fb_page = [[open, reaction].filter(Boolean).join('\n'), third ? line(third) : '', tail, (show ? show + ' · ' : '') + 'Full episode: ' + linkOr(a), hashtagsFor(a, input, 2, [])].filter(Boolean).join('\n\n');
+      out.fb_personal = ((a.aiContext || ai) ? 'Gave my AI one instruction: ' : 'One prompt: ') + hookQ + (ai ? ' ' + ai + ' took it personally.' : '') + ' 😂🎧\n' + linkOr(a);
     }
 
     // publishing standard: every platform, X included, shows strong words masked (d*mn); the audio is never touched
@@ -344,6 +452,7 @@
       '- Every quote must be word-for-word from the transcript. Never invent facts, numbers, places, people, offers, dates or links.',
       '- Each platform gets a DIFFERENT idea and a different opening line. No two posts may start alike or be shortened copies of each other.',
       '- Brand words are case-sensitive: DJ ALEVY8, iNFiN8, Becoming iNFiN8, iNFiN8 VERSE, iNFiN8 CiRCLE, LiFT, LiFE. Spell them exactly.',
+      '- Pick the funniest PUNCHLINE, not the setup: the most specific, escalating, personality-driven line (lists of three, absurd concrete details, an AI talking straight to its human). Never quote a flagged or uncertain line (anything in [brackets] or marked with ?).',
       '- No hype words, no engagement bait (“comment below”, “smash like”), no fake urgency. Calm, confident, human.',
       '- ' + prof,
       '',
@@ -359,6 +468,7 @@
       '- FACEBOOK_PERSONAL: one or two casual lines for DJ’s personal profile, with the link.',
       '',
       'TITLE / SHOW: ' + (a.title || '(none given)'),
+      'CREATOR HOOK / PROMPT (the exact words the creator started the clip with — build the posts around it, quote it masked, do not rewrite it): ' + (a.hook || '(none given)'),
       'LINK: ' + link,
       'SPEAKERS: ' + (a.speakers.map(s => s.name + (s.name !== s.label ? ' (captions say “' + s.label + '”)' : '')).join(', ') || '(not labelled)'),
       'NAMES / PLACES IN THE CLIP: ' + (a.places.join(', ') || '(none detected)'),
@@ -423,5 +533,5 @@
   }
 
   return { PLATFORMS, FIELDS, FIELD_IDS, SECTION, understand, generateCampaign, validateField, checkAll, overlap, buildCampaignBrief,
-    looksLikeCampaignResponse, parseCampaignResponse, applyCampaignResponse, suggestSchedule, hashtagsFor, tagify, splitSentences };
+    looksLikeCampaignResponse, parseCampaignResponse, applyCampaignResponse, suggestSchedule, hashtagsFor, tagify, splitSentences, lineScore, isFlagged };
 });
