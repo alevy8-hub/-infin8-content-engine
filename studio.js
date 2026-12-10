@@ -233,7 +233,7 @@
       if (sp.length) info.push(sp.length + ' speaker' + (sp.length > 1 ? 's' : ''));
       if (timed.length) info.push('ends at ' + M.clock(timed[timed.length - 1].end));
       const prof = M.profanityInCues(state.cues);
-      if (prof.length) info.push('strong language: ' + prof.map(p => p.word + (isFinite(p.start) ? ' at ' + M.clock(p.start) : '')).join(', ') + ' (kept on X; masked in clean copy; audio untouched)');
+      if (prof.length) info.push('strong language: ' + prof.map(p => p.word + (isFinite(p.start) ? ' at ' + M.clock(p.start) : '')).join(', ') + ' (masked in every post, caption and exported .srt/.vtt, e.g. ' + M.maskProfanity(prof[0].word) + '; the audio is never changed)');
     }
     $('mmCapInfo').textContent = info.join(' · ');
     renderSpeakers();
@@ -379,7 +379,7 @@
     const bits = [];
     bits.push(state.campaign.origin === 'ai' ? 'Posts filled from the pasted AI reply (quotes checked against the captions).' : 'Posts written from your captions' + ($('source').value.trim() ? ' and notes' : '') + ' — every quote is word-for-word.');
     if (a.exchange) bits.push('Key moment: “' + a.exchange.q.text + '” → “' + a.exchange.a.text + '”.');
-    if (a.profanity.length) bits.push('Strong language kept on X and Facebook, masked in Instagram, TikTok, YouTube and LinkedIn copy. The audio is never changed.');
+    if (a.profanity.length) bits.push('Strong language is masked with symbols on every platform, X included (e.g. ' + M.maskProfanity(a.profanity[0].word) + '). The audio is never changed.');
     if (title) bits.push('Title: ' + title + '.');
     bits.push('Review every post before you publish.');
     $('campaignInfo').textContent = bits.join(' ');
@@ -563,7 +563,7 @@
     ctx.lineJoin = 'round';
     const colour = M.speakerColour(cue.speaker);
     const label = cue.speaker ? (opts && opts.names && opts.names[cue.speaker]) || cue.speaker : '';
-    const text = opts && opts.clean ? M.maskProfanity(cue.text) : cue.text;
+    const text = M.maskProfanity(cue.text);   // on-screen words are always masked; the audio is untouched
     const stroke = (t, x, yy) => { ctx.shadowColor = 'rgba(0,0,0,.5)'; ctx.shadowOffsetX = 1; ctx.shadowOffsetY = 1; ctx.strokeText(t, x, yy); ctx.shadowColor = 'transparent'; ctx.fillText(t, x, yy); };
     ctx.strokeStyle = '#000';
     ctx.fillStyle = colour;
@@ -671,12 +671,11 @@
 
   function makeCaptionFiles() {
     const cues = timedCues();
-    ['srt', 'vtt', 'srt-clean'].forEach(k => { if (state.exports[k]) { URL.revokeObjectURL(state.exports[k].url); delete state.exports[k]; } });
+    ['srt', 'vtt'].forEach(k => { if (state.exports[k]) { URL.revokeObjectURL(state.exports[k].url); delete state.exports[k]; } });
     if (!cues.length) return;
     const b = baseName();
-    addExport('srt', new Blob([M.toSRT(cues)], { type: 'application/x-subrip' }), { name: b + '.srt', type: 'captions', label: 'Captions · .srt (speaker-labelled)' });
-    addExport('vtt', new Blob([M.toVTT(cues)], { type: 'text/vtt' }), { name: b + '.vtt', type: 'captions', label: 'Captions · .vtt (WebVTT)' });
-    if (M.profanityInCues(cues).length) addExport('srt-clean', new Blob([M.toSRT(cues, { clean: true })], { type: 'application/x-subrip' }), { name: b + '_clean.srt', type: 'captions', label: 'Captions · .srt with strong words masked' });
+    addExport('srt', new Blob([M.toSRT(cues, { mask: true })], { type: 'application/x-subrip' }), { name: b + '.srt', type: 'captions', label: 'Captions · .srt (speaker-labelled, strong words masked)' });
+    addExport('vtt', new Blob([M.toVTT(cues, { mask: true })], { type: 'text/vtt' }), { name: b + '.vtt', type: 'captions', label: 'Captions · .vtt (WebVTT, strong words masked)' });
   }
 
   async function ffmpegJobs(video, image, audio, jobs) {
@@ -705,7 +704,7 @@
       let capList = '';
       if (job.captions) {
         status('Drawing captions for ' + fmt.label + '…', (i + 0.02) / total);
-        const imgs = await captionPNGs(cues, rect, { clean: $('optCleanCaps').checked, names: null });
+        const imgs = await captionPNGs(cues, rect, { names: null });
         const files = imgs.pngs.map((_, n) => 'cap_' + job.fmt + '_' + n + '.png');
         for (let n = 0; n < files.length; n++) await ff.writeFile(files[n], imgs.pngs[n]);
         await ff.writeFile('cap_blank.png', imgs.blank);
@@ -761,7 +760,6 @@
     const dest = ac.createMediaStreamDestination();
     srcNode.connect(dest);
     const cues = timedCues();
-    const clean = $('optCleanCaps').checked;
     const targets = jobs.map(job => {
       const fmt = M.FORMATS[job.fmt];
       const rect = M.fitRect(sw, shh, fmt);
@@ -780,7 +778,7 @@
       targets.forEach(x => {
         x.ctx.fillStyle = '#000'; x.ctx.fillRect(0, 0, x.fmt.w, x.fmt.h);
         x.ctx.drawImage(video ? media : still, x.rect.x, x.rect.y, x.rect.w, x.rect.h);
-        if (x.job.captions) drawCaption(x.ctx, cue, x.rect, { clean });
+        if (x.job.captions) drawCaption(x.ctx, cue, x.rect, {});
       });
     };
     media.currentTime = 0;
@@ -832,7 +830,7 @@
   function renderOutputs() {
     const box = $('outputs');
     box.innerHTML = '';
-    const order = ['9x16-cap', '9x16', '4x5', '4x5-cap', '1x1', '1x1-cap', '9x16-img', '4x5-img', '1x1-img', 'cover-9x16', 'cover-4x5', 'cover-1x1', 'srt', 'vtt', 'srt-clean'];
+    const order = ['9x16-cap', '9x16', '4x5', '4x5-cap', '1x1', '1x1-cap', '9x16-img', '4x5-img', '1x1-img', 'cover-9x16', 'cover-4x5', 'cover-1x1', 'srt', 'vtt'];
     order.filter(k => state.exports[k]).forEach(k => {
       const x = state.exports[k];
       const card = el('div', 'output');

@@ -25,8 +25,9 @@ ffmpeg -v error -y -i "$IN" -vf "$(fit 1080 1350 c)" "${ENC[@]}" "$OUT/${NAME}_4
 # 1:1 clean, art centered (X)
 ffmpeg -v error -y -i "$IN" -vf "$(fit 1080 1080 c)" "${ENC[@]}" "$OUT/${NAME}_1x1_1080x1080.mp4"
 if [ -n "$SRT" ]; then
-  cp "$SRT" "$OUT/${NAME}.srt"
-  ffmpeg -v error -y -i "$SRT" "$OUT/${NAME}.vtt"   # WebVTT copy for web players
+  # strong words are masked (d*mn) in every caption file that shows on screen; the input SRT is never edited
+  python3 "$HERE/mask_profanity.py" "$SRT" "$OUT/${NAME}.srt"
+  ffmpeg -v error -y -i "$OUT/${NAME}.srt" "$OUT/${NAME}.vtt"   # WebVTT copy for web players
   python3 "$HERE/srt_to_ass.py" "$SRT" "$OUT/.${NAME}.ass"
   # optional burned-in captions for TikTok / Reels (muted autoplay)
   ffmpeg -v error -y -i "$IN" -vf "$(fit 1080 1920 330),ass='$OUT/.${NAME}.ass'" "${ENC[@]}" "$OUT/${NAME}_9x16_1080x1920_CAPTIONED.mp4"

@@ -42,8 +42,9 @@ test('plain transcript lines become untimed cues with speakers', () => {
 test('clean language: finds “damn” at 0:02.7 and masks it without touching other words', () => {
   const hits = M.profanityInCues(cues);
   assert.strictEqual(hits.length, 1); assert.strictEqual(hits[0].word, 'damn'); assert.strictEqual(M.clock(hits[0].start), '0:02.7');
-  assert.strictEqual(M.maskProfanity('forget the damn laundry, hello shell'), 'forget the d**n laundry, hello shell');
-  assert.ok(M.toSRT(cues, { clean: true }).includes('d**n laundry'));
+  assert.strictEqual(M.maskProfanity('forget the damn laundry, hello shell'), 'forget the d*mn laundry, hello shell');
+  assert.ok(M.toSRT(cues, { mask: true }).includes('d*mn laundry'));
+  assert.ok(M.toSRT(cues).includes('damn laundry'), 'the serializer itself stays faithful; exports ask for mask:true');
 });
 test('no-crop letterbox: 1620×1080 master → 9:16 art at y=330 (like make_exports.sh), 4:5 and 1:1 centred', () => {
   const v = M.fitRect(1620, 1080, '9x16');
@@ -79,7 +80,7 @@ test('ASS captions are identical to tools/srt_to_ass.py output', () => {
   const tmp = path.join(require('os').tmpdir(), 'in8-kyoto-' + process.pid + '.ass');
   try { execFileSync('python3', [path.join(__dirname, '..', 'tools', 'srt_to_ass.py'), path.join(__dirname, 'samples', 'kyoto-001.srt'), tmp]); py = fs.readFileSync(tmp, 'utf8'); fs.unlinkSync(tmp); }
   catch (e) { console.log('    (python3 not available — skipped)'); return; }
-  assert.strictEqual(M.toASS(cues), py);
+  assert.strictEqual(M.toASS(cues, undefined, { mask: true }), py);
 });
 test('.ics: America/Chicago VTIMEZONE, wall-clock CT times, escaping, 10-minute reminders, folded lines', () => {
   const ics = M.buildICS([{ when: '2026-12-10T12:00', title: 'Post to Instagram, Reels; now', description: 'Line 1\nLine 2 ' + 'x'.repeat(120) }], { now: new Date('2026-12-09T20:00:00Z') });

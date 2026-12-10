@@ -630,3 +630,4 @@ footer small{
 
 .dist-when{flex-wrap:wrap}
 .dist-when .muted{white-space:nowrap}
+.chk-note{flex-basis:100%;margin:0;font-size:.8rem}

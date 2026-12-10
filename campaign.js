@@ -4,6 +4,7 @@
  * Reads what a clip actually says (captions / transcript / notes), finds the moment that carries it
  * (the setup question, the answer, the cold open, the payoff, the most quotable lines) and writes a
  * genuinely different post per platform, each with its own angle and CTA placement:
+ *   (strong words are masked with symbols on every platform, X included: d*mn — the audio is never touched)
  *   X = the original dialogue, link in the reply · Instagram = the moment, clean, link in bio
  *   TikTok = the curiosity hook, clean, link in bio · YouTube Shorts = title + description, clean, link in description
  *   LinkedIn = the professional angle, link in the post · Facebook = the story on the artist page + a personal share, link in the post
@@ -284,7 +285,8 @@
       out.fb_personal = 'New clip' + (show ? ' from ' + show : '') + ' 🎧 ' + q(s.text) + (said(s) ? ' — ' + said(s) : '') + '\n' + linkOr(a);
     }
 
-    FIELD_IDS.forEach(k => { out[k] = Engine.fixBrands(out[k]); });
+    // publishing standard: every platform, X included, shows strong words masked (d*mn); the audio is never touched
+    FIELD_IDS.forEach(k => { out[k] = Media.maskProfanity(Engine.fixBrands(out[k])); });
     return { fields: out, analysis: a, notes, checks: checkAll(out, a, notes) };
   }
 
@@ -305,7 +307,7 @@
     if (f.link === 'required' && !URL_RX.test(t) && !/\[ADD LINK\]/.test(t)) issues.push('Add the link — it goes in the post here');
     if (kind === 'youtube_title' && !/#Shorts\b/i.test(t)) issues.push('Add #Shorts to the title');
     if (kind === 'youtube_title' && /\n/.test(t)) issues.push('Titles are one line');
-    if (f.clean && Media.findProfanity(t).length) issues.push('Clean version needed here (' + Array.from(new Set(Media.findProfanity(t))).join(', ') + ')');
+    if (Media.findProfanity(t).length) issues.push('Mask strong words with symbols before posting (' + Array.from(new Set(Media.findProfanity(t))).map(w => Media.maskProfanity(w)).join(', ') + ')');
     if (Brief && Brief.brandIssues) Brief.brandIssues(t).forEach(i => issues.push(i));
     if (kind === 'instagram' && t.split('\n')[0].length > 125) issues.push('First line is over 125 characters — it gets cut off before “more”');
     if (extraNotes && extraNotes.length) extraNotes.forEach(n => { if (!issues.includes(n)) issues.push(n); });
@@ -330,7 +332,7 @@
     input = input || {};
     const a = understand(input);
     const transcript = Media.transcriptText(a.cues, input.names || {});
-    const prof = a.profanity.length ? 'The audio contains: ' + Array.from(new Set(a.profanity.map(p => p.word))).join(', ') + ' (at ' + a.profanity.map(p => isFinite(p.start) ? Media.clock(p.start) : '?').join(', ') + '). It may stay in X when it is part of a quoted line; keep every clean version free of it.' : 'No strong language detected.';
+    const prof = a.profanity.length ? 'The audio contains: ' + Array.from(new Set(a.profanity.map(p => p.word))).join(', ') + ' (at ' + a.profanity.map(p => isFinite(p.start) ? Media.clock(p.start) : '?').join(', ') + '). WRITTEN PROFANITY MUST BE MASKED WITH SYMBOLS IN EVERY POST ON EVERY PLATFORM, first letter kept (damn → d*mn, shit → sh*t, fuck → f*ck, ass → a**, bitch → b*tch, hell → h*ll). Quote the line word for word but masked; the spoken audio stays as recorded.' : 'No strong language detected.';
     const link = a.link || '(no link given — write [ADD LINK] where a link belongs)';
     const sections = FIELD_IDS.map(k => '===' + SECTION[k] + '===\n(' + FIELDS[k].label + ')\n===END===').join('\n');
     const out = [
@@ -397,12 +399,13 @@
     const p = parseCampaignResponse(raw);
     const fields = {};
     const notes = {};
-    FIELD_IDS.forEach(k => { fields[k] = Engine.fixBrands(p.fields[k] || ''); notes[k] = p.fields[k] ? [] : ['Missing from the AI reply']; });
+    const unmasked = {};
+    FIELD_IDS.forEach(k => { unmasked[k] = Engine.fixBrands(p.fields[k] || ''); fields[k] = Media.maskProfanity(unmasked[k]); notes[k] = p.fields[k] ? [] : ['Missing from the AI reply']; });
     // Every quoted line is checked against the transcript: a quote the clip never says is flagged, not trusted.
     const heard = keyOf(Media.maskProfanity(a.sentences.map(s => s.text).join(' ')).replace(/\*/g, ''));
     const heardRaw = keyOf(a.sentences.map(s => s.text).join(' '));
     FIELD_IDS.forEach(k => {
-      (fields[k].match(/[“"]([^”"]{12,})[”"]/g) || []).forEach(qt => {
+      (unmasked[k].match(/[“"]([^”"]{12,})[”"]/g) || []).forEach(qt => {
         const inner = keyOf(qt.replace(/^[“"]|[”"]$/g, ''));
         const innerMasked = keyOf(qt.replace(/^[“"]|[”"]$/g, '').replace(/\*/g, ''));
         if (inner && heardRaw && !heardRaw.includes(inner) && !heard.includes(innerMasked)) notes[k].push('Check this quote — it isn’t word-for-word in the transcript: ' + qt.slice(0, 60));

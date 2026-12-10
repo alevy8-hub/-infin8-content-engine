@@ -106,7 +106,7 @@
   }
   function looksLikeCaptions(raw) { return ARROW.test(normaliseNewlines(raw).split('\n').find(l => ARROW.test(l)) || ''); }
   function cueBody(c, opts) {
-    const text = opts && opts.clean ? maskProfanity(c.text) : c.text;
+    const text = opts && (opts.mask || opts.clean) ? maskProfanity(c.text) : c.text;
     return c.speaker && !(opts && opts.noSpeakers) ? '[' + c.speaker + ']\n' + text : text;
   }
   function toSRT(cues, opts) {
@@ -115,7 +115,7 @@
   function toVTT(cues, opts) {
     const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     return 'WEBVTT\n\n' + cues.map((c, i) => (i + 1) + '\n' + stamp(c.start, '.') + ' --> ' + stamp(c.end, '.') + '\n' +
-      (c.speaker && !(opts && opts.noSpeakers) ? '<v ' + esc(c.speaker) + '>' : '') + esc(opts && opts.clean ? maskProfanity(c.text) : c.text)).join('\n\n') + '\n';
+      (c.speaker && !(opts && opts.noSpeakers) ? '<v ' + esc(c.speaker) + '>' : '') + esc(opts && (opts.mask || opts.clean) ? maskProfanity(c.text) : c.text)).join('\n\n') + '\n';
   }
   /** Plain transcript lines → cues without timings (so pasted text still feeds the copy). */
   function cuesFromPlain(raw) {
@@ -212,13 +212,45 @@
     return turns.map(t => (t.name ? t.name + ': ' : '') + t.text).join('\n');
   }
 
-  // ---------- clean language ----------
-  // Mild-to-strong words that IG / TikTok / YouTube / LinkedIn copy should not repeat. Audio is never changed.
-  const PROFANITY = ['damn', 'dammit', 'goddamn', 'hell', 'shit', 'bullshit', 'fuck', 'fucking', 'crap', 'ass', 'asshole', 'bitch', 'bastard', 'piss', 'dick'];
-  const PROFANITY_RX = new RegExp('\\b(' + PROFANITY.join('|') + ')\\b', 'gi');
-  function findProfanity(text) { return (String(text || '').match(PROFANITY_RX) || []).map(w => w.toLowerCase()); }
+  // ---------- written profanity: masked everywhere it is shown (the audio is never touched) ----------
+  // Publishing standard (Dec 9, 2026): every post, on-screen caption and exported .srt/.vtt masks strong words with symbols,
+  // first letter kept: damn → d*mn, shit → sh*t, fuck → f*ck, ass → a**, bitch → b*tch, hell → h*ll.
+  // Whole words only (so hello, class, Hellcat, assistant, shell are safe); plurals and -ing / -ed / -er forms are handled.
+  // The same rule is in tools/mask_profanity.py and tools/srt_to_ass.py — tests keep the three in step.
+  const GENERIC_SUFFIX = '(?:s|es|ed|ing|ings|in|er|ers|y|ty|py|ish|it|head|heads|hole|holes)?';
+  const PROFANE = [
+    // [stem, core (the part that gets masked), suffix pattern]
+    ['goddamn', 'damn', GENERIC_SUFFIX], ['damn', 'damn', GENERIC_SUFFIX], ['dammit', 'dammit', 's?'],
+    ['motherfuck', 'fuck', GENERIC_SUFFIX], ['fuck', 'fuck', GENERIC_SUFFIX],
+    ['bullshit', 'shit', GENERIC_SUFFIX], ['shit', 'shit', GENERIC_SUFFIX],
+    ['dumbass', 'ass', '(?:es)?'], ['jackass', 'ass', '(?:es)?'], ['smartass', 'ass', '(?:es)?'], ['badass', 'ass', '(?:es)?'], ['asshole', 'ass', 's?'], ['ass', 'ass', '(?:es|ed|y)?'],
+    ['bitch', 'bitch', GENERIC_SUFFIX], ['bastard', 'bastard', 's?'], ['piss', 'piss', GENERIC_SUFFIX], ['crap', 'crap', GENERIC_SUFFIX], ['dick', 'dick', GENERIC_SUFFIX],
+    ['hell', 'hell', '(?:s|ish)?']
+  ].map(([stem, core, suf]) => ({ stem, core, rx: new RegExp('^' + stem + suf + '$', 'i') }));
+  const PROFANITY = PROFANE.map(p => p.stem);
+  /** Mask the core word: first letter kept, the first vowel after it becomes * (d*mn); with no such vowel (ass) everything after the first letter (a**). */
+  function maskCore(core) {
+    const i = core.slice(1).search(/[aeiouAEIOU]/);
+    return i < 0 ? core[0] + '*'.repeat(core.length - 1) : core.slice(0, i + 1) + '*' + core.slice(i + 2);
+  }
+  function maskWord(w) {
+    const lw = w.toLowerCase();
+    for (const p of PROFANE) {
+      if (!p.rx.test(lw)) continue;
+      const at = lw.indexOf(p.core);   // the core sits after the stem prefix (god-damn, bull-shit, mother-fuck, dumb-ass)
+      if (at < 0) continue;
+      return w.slice(0, at) + maskCore(w.slice(at, at + p.core.length)) + w.slice(at + p.core.length);
+    }
+    return null;
+  }
+  const WORD_RX = /[A-Za-z]+/g;
+  function findProfanity(text) {
+    const out = [];
+    String(text || '').replace(WORD_RX, w => { if (maskWord(w)) out.push(w.toLowerCase()); return w; });
+    return out;
+  }
   function maskProfanity(text) {
-    return String(text || '').replace(PROFANITY_RX, w => w[0] + '*'.repeat(Math.max(1, w.length - 2)) + w[w.length - 1]);
+    return String(text || '').replace(WORD_RX, w => { const m = maskWord(w); return m == null ? w : m; });
   }
   function profanityInCues(cues) {
     const hits = [];
@@ -322,7 +354,7 @@
 
   // ---------- ASS caption style (port of tools/srt_to_ass.py, 1080×1920 safe band) ----------
   function assTime(sec) { const s = stamp(sec, '.'); return String(Number(s.slice(0, 2))) + s.slice(2, 8) + '.' + s.slice(9, 11); }
-  function toASS(cues, goldSpeaker) {
+  function toASS(cues, goldSpeaker, opts) {
     const hdr = ['[Script Info]', 'ScriptType: v4.00+', 'PlayResX: 1080', 'PlayResY: 1920', 'WrapStyle: 2', 'ScaledBorderAndShadow: yes', '',
       '[V4+ Styles]',
       'Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding',
@@ -331,7 +363,7 @@
       '[Events]', 'Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text'];
     const ev = cues.filter(c => isFinite(c.start)).map(c => {
       const style = speakerColour(c.speaker, goldSpeaker) === SPEAKER_GOLD ? 'Chappy' : 'Other';
-      const body = c.text.split('\n').join('\\N');
+      const body = (opts && opts.mask ? maskProfanity(c.text) : c.text).split('\n').join('\\N');
       const txt = (c.speaker ? '{\\fs34\\b0}' + c.speaker + '{\\fs54\\b1}\\N' : '') + body;
       return 'Dialogue: 0,' + assTime(c.start) + ',' + assTime(c.end) + ',' + style + ',,0,0,0,,' + txt;
     });

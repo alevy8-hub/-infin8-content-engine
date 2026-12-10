@@ -271,7 +271,8 @@ function renderOutputs(text, useSavedOutputs = false, opts) {
       if (savedNow.edited && savedNow.edited[platform.kind]) card.dataset.edited = '1';
       card.dataset.origin = savedNow.draftOrigin || origin;
     } else {
-      output.value = outputs[platform.kind] || '';
+      // publishing standard: strong words are masked with symbols (d*mn) in every generated draft
+      output.value = Infin8Media.maskProfanity(outputs[platform.kind] || '');
       card.dataset.origin = origin;
     }
 
@@ -492,7 +493,7 @@ function openShare(platform, card) {
 /** The share sheet for any draft: one of the 8 cards, or a multimedia campaign field (studio.js). Never posts. */
 function openShareFor(o) {
   const platform = { kind: o.kind, name: o.name };
-  const text = String(o.text || '').trim();
+  const text = Infin8Media.maskProfanity(String(o.text || '').trim());
   const status = o.status || 'READY';
   const review = o.review || '';
   shareReturnFocus = o.returnFocus || null;

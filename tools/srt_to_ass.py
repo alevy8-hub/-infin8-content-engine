@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """srt_to_ass.py in.srt out.ass  -> burned-in caption style for 1080x1920 (safe-zone band y~1090-1340, x 60-900).
 Speaker label (first line like [Chappy]) is shown small above the dialogue. Chappy = metallic gold, others = soft white."""
-import re, sys
+import os, re, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from mask_profanity import mask   # on-screen words are always masked (d*mn); the audio is never touched
 src, dst = sys.argv[1], sys.argv[2]
 def t(s):
     h, m, r = s.split(':'); sec, ms = r.split(',')
@@ -32,6 +34,6 @@ for blk in re.split(r'\n\s*\n', open(src, encoding='utf8').read().strip()):
     if m:
         label = m.group(1); body = body[1:]
         style = 'Chappy' if label.lower().startswith('chappy') else 'Other'
-    txt = ('{\\fs34\\b0}' + label + '{\\fs54\\b1}\\N' if label else '') + '\\N'.join(body)
+    txt = ('{\\fs34\\b0}' + label + '{\\fs54\\b1}\\N' if label else '') + '\\N'.join(mask(l) for l in body)
     out.append(f"Dialogue: 0,{t(a)},{t(b)},{style},,0,0,0,,{txt}\n")
 open(dst, 'w', encoding='utf8').write(''.join(out))

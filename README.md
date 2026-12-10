@@ -66,4 +66,4 @@ Mock previews for each platform, every field editable (saved locally).
 
 Files: `media.js` (captions, layout, ffmpeg args, .ics — pure, tested), `campaign.js` (copy — pure, tested), `studio.js` (browser UI + converters), `tools/`.
 
-Tests: `node tests/engine.test.js && node tests/brief.test.js && node tests/share.test.js && node tests/media.test.js && node tests/campaign.test.js && node tests/transcribe.test.js`
+Tests: `node tests/engine.test.js && node tests/brief.test.js && node tests/share.test.js && node tests/media.test.js && node tests/campaign.test.js && node tests/transcribe.test.js && node tests/mask.test.js`

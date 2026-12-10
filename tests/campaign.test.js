@@ -27,15 +27,15 @@ test('understands the clip: speakers, the setup question, the answer, the payoff
 test('every field is filled and READY for Kyoto with a link and notes', () => {
   C.FIELD_IDS.forEach(k => { assert.ok(F[k] && F[k].trim(), k + ' empty'); assert.ok(r.checks[k].ok, k + ': ' + r.checks[k].issues.join(' | ')); });
 });
-test('X keeps the original dialogue (incl. “damn”), stays under 280 (X count) and has no link; the link is in the reply', () => {
-  assert.ok(F.x_post.includes('forget the damn laundry'));
+test('X keeps the original dialogue with “damn” masked (d*mn), stays under 280 (X count) and has no link; the link is in the reply', () => {
+  assert.ok(F.x_post.includes('forget the d*mn laundry')); assert.ok(!/\bdamn\b/i.test(F.x_post));
   assert.ok(S.xLength(F.x_post) <= 280);
   assert.ok(!/https?:/.test(F.x_post));
   assert.ok(/reply/i.test(F.x_post));
   assert.ok(F.x_reply.includes(LINK));
 });
-test('clean versions: Instagram, TikTok, YouTube and LinkedIn never carry strong language', () => {
-  ['instagram', 'tiktok', 'youtube_title', 'youtube_desc', 'linkedin'].forEach(k => assert.deepStrictEqual(M.findProfanity(F[k]), [], k));
+test('no platform carries unmasked strong language (X and Facebook included)', () => {
+  C.FIELD_IDS.forEach(k => assert.deepStrictEqual(M.findProfanity(F[k]), [], k));
 });
 test('CTA placement: link in bio on IG + TikTok (no URL), link in the post on LinkedIn + both Facebook posts + YouTube description', () => {
   ['instagram', 'tiktok'].forEach(k => { assert.ok(/link in bio/i.test(F[k]), k); assert.ok(!/https?:/.test(F[k]), k); });
@@ -58,7 +58,7 @@ test('genuinely different posts: no two fields open with the same line, and no p
 test('extractive: every quoted line is word-for-word in the transcript (masked words aside)', () => {
   const heard = norm(transcript);
   C.FIELD_IDS.forEach(k => (F[k].match(/“([^”]+)”/g) || []).forEach(q => {
-    const inner = norm(q.slice(1, -1).replace(/d\*\*n/g, 'damn'));
+    const inner = norm(q.slice(1, -1).replace(/d\*mn/g, 'damn'));
     assert.ok(heard.includes(inner), k + ': ' + q);
   }));
 });
@@ -84,7 +84,7 @@ test('honest flags: no link → [ADD LINK] + NEEDS REVIEW where a link belongs; 
 test('validation catches the platform mistakes: URL in IG, link in the X post, swear in TikTok, long X, missing #Shorts, brand spelling', () => {
   assert.ok(!C.validateField('instagram', 'Nice https://x.com/a link in bio').ok);
   assert.ok(!C.validateField('x_post', 'Watch https://x.com/a').ok);
-  assert.ok(C.validateField('tiktok', 'damn good · link in bio').issues.some(i => /Clean/.test(i)));
+  assert.ok(C.validateField('tiktok', 'damn good · link in bio').issues.some(i => /Mask/.test(i)));
   assert.ok(!C.validateField('x_post', 'x'.repeat(281)).ok);
   assert.ok(!C.validateField('youtube_title', 'A title').ok);
   assert.ok(C.validateField('linkedin', 'Building Infin8. ' + LINK).issues.some(i => /iNFiN8/.test(i)));
