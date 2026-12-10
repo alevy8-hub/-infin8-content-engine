@@ -538,18 +538,6 @@
   async function ffProbe(name) { const r = await ffRun(['-hide_banner', '-i', name]); return M.probeFromLog(r.log); }
 
   // caption image (transparent PNG the size of the frame), same look as srt_to_ass.py: speaker label small, Chappy gold, others soft white
-  function wrapLines(ctx, text, maxW) {
-    const out = [];
-    String(text).split('\n').forEach(line => {
-      let cur = '';
-      line.split(/\s+/).forEach(w => {
-        const t = cur ? cur + ' ' + w : w;
-        if (ctx.measureText(t).width > maxW && cur) { out.push(cur); cur = w; } else cur = t;
-      });
-      if (cur) out.push(cur);
-    });
-    return out;
-  }
   const FONT = '"Inter","Helvetica Neue",Helvetica,Arial,sans-serif';
   function drawCaption(ctx, cue, rect, opts) {
     if (!cue) return;
@@ -568,14 +556,16 @@
     ctx.strokeStyle = '#000';
     ctx.fillStyle = colour;
     if (label) {
-      ctx.font = '400 ' + band.label + 'px ' + FONT;
+      ctx.font = '600 ' + band.label + 'px ' + FONT;
       ctx.lineWidth = Math.max(3, band.label / 6);
       stroke(label, cx, y);
       y += Math.round(band.label * 1.25);
     }
-    ctx.font = '700 ' + band.size + 'px ' + FONT;
-    ctx.lineWidth = Math.max(4, band.size / 9);
-    wrapLines(ctx, text, maxW).forEach(line => { stroke(line, cx, y); y += Math.round(band.size * 1.2); });
+    // largest size (≤ band.size) that keeps the line to 2 lines; speaker label stays above; text never reaches the art (band starts under it)
+    const fit = M.fitCaption((t, sz) => { ctx.font = '700 ' + sz + 'px ' + FONT; return ctx.measureText(t).width; }, text, maxW, band);
+    ctx.font = '700 ' + fit.size + 'px ' + FONT;
+    ctx.lineWidth = Math.max(4, fit.size / 9);
+    fit.lines.forEach(line => { stroke(line, cx, y); y += Math.round(fit.size * 1.2); });
     ctx.restore();
   }
   function canvasBlob(canvas, type, q) { return new Promise(r => canvas.toBlob(r, type, q)); }

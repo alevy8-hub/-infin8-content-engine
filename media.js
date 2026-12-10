@@ -261,13 +261,25 @@
   // ---------- formats + no-crop layout (ported from tools/make_exports.sh) ----------
   const BG = '#000000';
   const FORMATS = {
-    '9x16': { id: '9x16', w: 1080, h: 1920, label: '9:16 · 1080×1920', use: 'TikTok · Instagram Reels · YouTube Shorts · Facebook Reel', top: 330 },
-    '4x5': { id: '4x5', w: 1080, h: 1350, label: '4:5 · 1080×1350', use: 'LinkedIn · Facebook feed', top: 'c' },
-    '1x1': { id: '1x1', w: 1080, h: 1080, label: '1:1 · 1080×1080', use: 'X', top: 'c' }
+    '9x16': { id: '9x16', w: 1080, h: 1920, label: '9:16 · 1080×1920', use: 'TikTok · Instagram Reels · YouTube Shorts · Facebook Reel' },
+    '4x5': { id: '4x5', w: 1080, h: 1350, label: '4:5 · 1080×1350', use: 'LinkedIn · Facebook feed' },
+    '1x1': { id: '1x1', w: 1080, h: 1080, label: '1:1 · 1080×1080', use: 'X' }
   };
   const even = n => Math.max(2, 2 * Math.round(n / 2));
-  /** Scale to the full width (or the full height if the art is taller than the frame) and centre on matte black.
-   *  9:16 keeps the art at y=330 (as in make_exports.sh) so the lower band stays free for captions and app UI. */
+  // Caption look per frame shape (v0.8). Sizes are bold px on a 1080-wide frame; captions are at most 2 lines under the art.
+  //  9:16: 72 px, right margin 120 px clears the TikTok / Reels action rail, the block ends above the bottom 20% (app UI);
+  //  4:5: 64 px; 1:1: 60 px (the whole 360 px of black is used: art moves up so the caption block gets 2 lines + label).
+  const CAPTION_SPECS = {
+    '9x16': { size: 72, label: 40, left: 60, right: 120, gap: 40, lines: 2, safeBottom: 0.80, safeTop: 0.07, optical: 0.02, minScale: 0.72 },
+    '4x5': { size: 64, label: 36, left: 60, right: 60, gap: 36, lines: 2, safeBottom: 0.94, safeTop: 0.04, optical: 0, minScale: 0.72 },
+    '1x1': { size: 60, label: 34, left: 60, right: 60, gap: 28, lines: 2, safeBottom: 0.94, safeTop: 0.04, optical: 0, minScale: 0.72 }
+  };
+  function specKey(f) { const r = f.h / f.w; return r > 1.5 ? '9x16' : r > 1.1 ? '4x5' : '1x1'; }
+  function captionBlockHeight(sp) { return Math.round(sp.label * 1.25) + sp.lines * Math.round(sp.size * 1.2); }
+  /** Scale to the full width (or the full height if the art is taller than the frame) on #000.
+   *  The art and the caption block under it are placed as one group, centred in the frame (9:16 sits 2% above centre, the optical centre),
+   *  so the black space is shared evenly above and below instead of piling up under a floating picture. The art itself is never resized
+   *  below full width, cropped or stretched. When the art is too tall to leave room, it is centred and captions fall back to a lower band. */
   function fitRect(srcW, srcH, fmt) {
     const f = typeof fmt === 'string' ? FORMATS[fmt] : fmt;
     const TW = f.w, TH = f.h;
@@ -276,17 +288,51 @@
     else { h = TH; w = even(TH * srcW / srcH); }
     w = Math.min(w, TW); h = Math.min(h, TH);
     const x = Math.round((TW - w) / 2);
-    let y = Math.round((TH - h) / 2);
-    if (f.top !== 'c' && typeof f.top === 'number' && f.top + h <= TH) y = f.top;
-    return { w, h, x, y, TW, TH, cropped: false, coverage: (w * h) / (TW * TH) };
+    const sp = CAPTION_SPECS[specKey(f)];
+    const block = captionBlockHeight(sp);
+    const group = h + sp.gap + block;
+    let y = 2 * Math.round((TH - h) / 4), caption = null;
+    if (group <= TH * (sp.safeBottom - sp.safeTop)) {
+      y = (TH - group) / 2 - sp.optical * TH;
+      y = Math.max(y, TH * sp.safeTop);
+      y = Math.min(y, TH * sp.safeBottom - group);
+      y = 2 * Math.round(y / 2);   // even rows: yuv420 chroma alignment (no 1 px drift)
+      caption = { top: y + h + sp.gap, left: sp.left, right: sp.right, size: sp.size, label: sp.label, lines: sp.lines, minScale: sp.minScale };
+    }
+    return { w, h, x, y, TW, TH, cropped: false, coverage: (w * h) / (TW * TH), caption, groupTop: y, groupBottom: caption ? caption.top + block : y + h };
   }
-  /** Where burned-in captions go: the band under the art when there is room, otherwise the lower part of the frame. */
+  /** Where burned-in captions go: directly under the art (inside the group), otherwise the lower part of the frame. */
   function captionBand(rect) {
-    const below = rect.TH - (rect.y + rect.h);
+    if (rect.caption) return Object.assign({ align: 'top' }, rect.caption);
     const scale = rect.TW / 1080;
-    if (rect.TH === 1920 && rect.y === 330) return { top: 1100, left: 60, right: 180, size: 54, label: 34, align: 'top' }; // = srt_to_ass.py
-    if (below >= 170 * scale) return { top: rect.y + rect.h + Math.round(26 * scale), left: 60, right: 60, size: Math.round(46 * scale), label: Math.round(30 * scale), align: 'top' };
-    return { top: rect.TH - Math.round(250 * scale), left: 60, right: 60, size: Math.round(44 * scale), label: Math.round(28 * scale), align: 'top' };
+    const below = rect.TH - (rect.y + rect.h);
+    if (below >= 170 * scale) return { top: rect.y + rect.h + Math.round(26 * scale), left: 60, right: 60, size: Math.round(46 * scale), label: Math.round(30 * scale), lines: 2, minScale: 0.72, align: 'top' };
+    return { top: rect.TH - Math.round(250 * scale), left: 60, right: 60, size: Math.round(44 * scale), label: Math.round(28 * scale), lines: 2, minScale: 0.72, align: 'top' };
+  }
+  /** Greedy word wrap with a measuring function (px width of a string at the current font). */
+  function wrapText(measure, text, maxW) {
+    const out = [];
+    String(text).split('\n').forEach(line => {
+      let cur = '';
+      line.split(/\s+/).filter(Boolean).forEach(w => {
+        const t = cur ? cur + ' ' + w : w;
+        if (measure(t) > maxW && cur) { out.push(cur); cur = w; } else cur = t;
+      });
+      if (cur) out.push(cur);
+    });
+    return out;
+  }
+  /** Largest bold size (down to minScale × size, 2 px steps) at which the text wraps into at most band.lines lines.
+   *  measure(text, size) → width. Returns { size, lines, fits }. Timings are never touched. */
+  function fitCaption(measure, text, maxW, band) {
+    const min = Math.max(8, Math.round(band.size * (band.minScale || 0.72)));
+    let size = band.size, lines = [];
+    for (; size >= min; size -= 2) {
+      lines = wrapText(t => measure(t, size), text, maxW);
+      if (lines.length <= (band.lines || 2)) return { size, lines, fits: true };
+    }
+    size = min;
+    return { size, lines: wrapText(t => measure(t, size), text, maxW), fits: false };
   }
   const SPEAKER_GOLD = '#D4AF37';
   const SPEAKER_WHITE = '#F2F2F2';
@@ -355,19 +401,19 @@
       fps: fps ? Number(fps[1]) : 0, acodec: a ? a[1].toLowerCase() : '', sampleRate: a ? Number(a[2]) : 0 };
   }
 
-  // ---------- ASS caption style (port of tools/srt_to_ass.py, 1080×1920 safe band) ----------
+  // ---------- ASS caption style (port of tools/srt_to_ass.py, 1080×1920: 72 px bold, block starts at y=1190 under the art, right margin 120 for the app rail) ----------
   function assTime(sec) { const s = stamp(sec, '.'); return String(Number(s.slice(0, 2))) + s.slice(2, 8) + '.' + s.slice(9, 11); }
   function toASS(cues, goldSpeaker, opts) {
     const hdr = ['[Script Info]', 'ScriptType: v4.00+', 'PlayResX: 1080', 'PlayResY: 1920', 'WrapStyle: 2', 'ScaledBorderAndShadow: yes', '',
       '[V4+ Styles]',
       'Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding',
-      'Style: Chappy,Inter,54,&H0037AFD4,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,3,1,8,60,180,1100,1',
-      'Style: Other,Inter,54,&H00F2F2F2,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,3,1,8,60,180,1100,1', '',
+      'Style: Chappy,Inter,72,&H0037AFD4,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,6,1,8,60,120,1190,1',
+      'Style: Other,Inter,72,&H00F2F2F2,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,6,1,8,60,120,1190,1', '',
       '[Events]', 'Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text'];
     const ev = cues.filter(c => isFinite(c.start)).map(c => {
       const style = speakerColour(c.speaker, goldSpeaker) === SPEAKER_GOLD ? 'Chappy' : 'Other';
       const body = (opts && opts.mask ? maskProfanity(c.text) : c.text).split('\n').join('\\N');
-      const txt = (c.speaker ? '{\\fs34\\b0}' + c.speaker + '{\\fs54\\b1}\\N' : '') + body;
+      const txt = (c.speaker ? '{\\fs40\\b1}' + c.speaker + '{\\fs72\\b1}\\N' : '') + body;
       return 'Dialogue: 0,' + assTime(c.start) + ',' + assTime(c.end) + ',' + style + ',,0,0,0,,' + txt;
     });
     return hdr.concat(ev).join('\n') + '\n';
@@ -436,7 +482,7 @@
 
   return { EXT, extOf, classify, humanSize, LIMITS, parseTime, stamp, clock, parseCaptions, looksLikeCaptions, toSRT, toVTT, cuesFromPlain,
     wordsFromAsr, cuesFromWords, cuesFromSegments, looksLooped, hasOwnCaptionsHint,
-    speakersOf, displayName, applyNames, transcriptText, PROFANITY, findProfanity, maskProfanity, profanityInCues, BG, FORMATS, fitRect, captionBand,
+    speakersOf, displayName, applyNames, transcriptText, PROFANITY, findProfanity, maskProfanity, profanityInCues, BG, FORMATS, CAPTION_SPECS, fitRect, captionBand, wrapText, fitCaption,
     SPEAKER_GOLD, SPEAKER_WHITE, speakerColour, ENCODE, ENCODE_DESKTOP, layoutFilter, exportArgs, coverArgs, captionConcat, probeFromLog, toASS,
     TZ, buildICS, icsLocal, addMinutes, todayIn, addDays, prettyWhen, safeName };
 });

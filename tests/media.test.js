@@ -46,18 +46,43 @@ test('clean language: finds “damn” at 0:02.7 and masks it without touching o
   assert.ok(M.toSRT(cues, { mask: true }).includes('d*mn laundry'));
   assert.ok(M.toSRT(cues).includes('damn laundry'), 'the serializer itself stays faithful; exports ask for mask:true');
 });
-test('no-crop letterbox: 1620×1080 master → 9:16 art at y=330 (like make_exports.sh), 4:5 and 1:1 centred', () => {
+test('no-crop letterbox (v0.8): full width, art + caption block centred as one group on #000', () => {
   const v = M.fitRect(1620, 1080, '9x16');
-  assert.deepStrictEqual([v.w, v.h, v.x, v.y], [1080, 720, 0, 330]);
-  const f = M.fitRect(1620, 1080, '4x5'); assert.deepStrictEqual([f.w, f.h, f.x, f.y], [1080, 720, 0, 315]);
-  const s = M.fitRect(1620, 1080, '1x1'); assert.deepStrictEqual([s.w, s.h, s.x, s.y], [1080, 720, 0, 180]);
-  const tall = M.fitRect(1080, 2400, '9x16'); assert.ok(tall.h === 1920 && tall.w <= 1080 && tall.y === 0, 'taller art is fit to height, centred');
-  const sq = M.fitRect(3000, 3000, '4x5'); assert.deepStrictEqual([sq.w, sq.h, sq.y], [1080, 1080, 135]);
-  [v, f, s, tall, sq].forEach(r => { assert.ok(r.w <= r.TW && r.h <= r.TH && r.x >= 0 && r.y >= 0 && r.w % 2 === 0 && r.h % 2 === 0); });
+  assert.deepStrictEqual([v.w, v.h, v.x, v.y], [1080, 720, 0, 430]);
+  const f = M.fitRect(1620, 1080, '4x5'); assert.deepStrictEqual([f.w, f.h, f.x, f.y], [1080, 720, 0, 198]);
+  const s = M.fitRect(1620, 1080, '1x1'); assert.deepStrictEqual([s.w, s.h, s.x, s.y], [1080, 720, 0, 72]);
+  const tall = M.fitRect(1080, 2400, '9x16'); assert.ok(tall.h === 1920 && tall.w <= 1080 && tall.y === 0 && !tall.caption, 'taller art is fit to height, centred, captions fall back');
+  const sq = M.fitRect(3000, 3000, '4x5'); assert.deepStrictEqual([sq.w, sq.h], [1080, 1080]);
+  [v, f, s, tall, sq].forEach(r => { assert.ok(r.w <= r.TW && r.h <= r.TH && r.x >= 0 && r.y >= 0 && r.w % 2 === 0 && r.h % 2 === 0 && r.y % 2 === 0); });
+});
+test('layout v0.8: art is width-limited at 1080×720 for 3:2 art, captions sit under it, black is shared top/bottom, 9:16 stays out of app UI', () => {
+  ['9x16', '4x5', '1x1'].forEach(id => {
+    const r = M.fitRect(1536, 1024, id), c = r.caption, band = M.captionBand(r);
+    assert.strictEqual(r.w, 1080); assert.strictEqual(r.h, 720); assert.ok(c && band.top >= r.y + r.h, id + ': captions start at or below the art');
+    const sp = M.CAPTION_SPECS[id], blockBottom = c.top + Math.round(sp.label * 1.25) + sp.lines * Math.round(sp.size * 1.2);
+    assert.ok(blockBottom <= r.TH, id + ': block inside the frame');
+    const above = r.y, below = r.TH - blockBottom;
+    assert.ok(Math.abs(above - below) <= (id === '9x16' ? 90 : 4), id + ': group centred (above ' + above + ' / below ' + below + ')');
+  });
+  const v = M.fitRect(1536, 1024, '9x16');
+  assert.ok(v.caption.size >= 64 && v.caption.size <= 80, '9:16 captions 64–80 px');
+  assert.ok(v.groupBottom <= 1920 * 0.8, '9:16: nothing in the bottom 20% (app UI)'); assert.ok(v.caption.right >= 120, 'right rail margin');
+  assert.ok(M.fitRect(1536, 1024, '4x5').caption.size < v.caption.size && M.fitRect(1536, 1024, '1x1').caption.size <= M.fitRect(1536, 1024, '4x5').caption.size, 'sizes scale down 9:16 → 4:5 → 1:1');
+  assert.ok(M.fitRect(1536, 1024, '1x1').caption.size >= 56, '1:1 captions at least 56 px (was 46)');
+  assert.ok(M.fitRect(1536, 1024, '4x5').caption.size >= 64 - 4);
+  assert.strictEqual(M.BG, '#000000');
+});
+test('caption fit: wraps to 2 lines max by shrinking (never below 72%), never wider than the box', () => {
+  const measure = (t, sz) => t.length * sz * 0.56;
+  const band = { size: 72, lines: 2, minScale: 0.72 };
+  const short = M.fitCaption(measure, 'Number two, I think I know what it is.', 900, band); assert.strictEqual(short.lines.length, 2); assert.strictEqual(short.size, 72);
+  const mid = M.fitCaption(measure, 'You went to do laundry and founded a company, fast', 900, band); assert.ok(mid.lines.length <= 2 && mid.size < 72 && mid.size >= 52 && mid.fits);
+  const huge = M.fitCaption(measure, 'x '.repeat(80), 900, band); assert.strictEqual(huge.fits, false); assert.strictEqual(huge.size, 52);
+  assert.deepStrictEqual(M.wrapText(t => t.length * 10, 'aa bb cc dd', 50), ['aa bb', 'cc dd']);
 });
 test('ffmpeg args keep the encode intent: H.264 High, yuv420p, AAC 48 kHz, +faststart, original audio mapped, black pad', () => {
   const a = M.exportArgs({ input: 'in.mov', output: 'o.mp4', rect: M.fitRect(1620, 1080, '9x16'), fps: 24 }).join(' ');
-  ['-c:v libx264', '-profile:v high', '-pix_fmt yuv420p', '-c:a aac', '-ar 48000', '-movflags +faststart', '-map 0:a?', 'pad=1080:1920:0:330:color=black', 'scale=1080:720'].forEach(x => assert.ok(a.includes(x), x));
+  ['-c:v libx264', '-profile:v high', '-pix_fmt yuv420p', '-c:a aac', '-ar 48000', '-movflags +faststart', '-map 0:a?', 'pad=1080:1920:0:430:color=black', 'scale=1080:720'].forEach(x => assert.ok(a.includes(x), x));
   assert.ok(!/crop/.test(a));
   const cap = M.exportArgs({ input: 'in.mov', output: 'o.mp4', rect: M.fitRect(1620, 1080, '9x16'), captions: 'caps.txt' }).join(' ');
   assert.ok(cap.includes('-f concat -safe 0 -i caps.txt') && cap.includes('overlay=0:0'));
@@ -93,7 +118,7 @@ test('.ics: America/Chicago VTIMEZONE, wall-clock CT times, escaping, 10-minute 
   assert.strictEqual(M.prettyWhen('2026-12-10T19:00'), 'Thu, Dec 10, 7:00 PM CT');
   assert.strictEqual(M.todayIn('America/Chicago', new Date('2026-12-10T03:00:00Z')), '2026-12-09');
 });
-test('real ffmpeg (if installed): the exact args make a 1080×1920 H.264/AAC 48 kHz file with art at y=330 and no crop', () => {
+test('real ffmpeg (if installed): the exact args make a 1080×1920 H.264/AAC 48 kHz file with art at y=430 (centred group) and no crop', () => {
   try { execFileSync('ffmpeg', ['-version']); } catch (e) { console.log('    (ffmpeg not installed — skipped)'); return; }
   const d = fs.mkdtempSync('/tmp/in8-media-');
   execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=white:s=1620x1080:d=1', '-f', 'lavfi', '-i', 'sine=f=440:d=1', '-shortest', '-c:v', 'libx264', '-c:a', 'aac', path.join(d, 'in.mp4')]);
@@ -103,7 +128,7 @@ test('real ffmpeg (if installed): the exact args make a 1080×1920 H.264/AAC 48 
   assert.ok(/codec_name=h264\|profile=High\|width=1080\|height=1920\|pix_fmt=yuv420p/.test(info), info);
   assert.ok(/codec_name=aac\|profile=LC\|sample_rate=48000/.test(info), info);
   const px = y => execFileSync('ffmpeg', ['-v', 'error', '-i', path.join(d, 'o.mp4'), '-vf', 'crop=2:2:540:' + y, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'gray', '-']).readUInt8(0);
-  assert.ok(px(300) < 20 && px(340) > 230 && px(1040) > 230 && px(1060) < 20, 'black / white art / black bands');
+  assert.ok(px(400) < 20 && px(440) > 230 && px(1140) > 230 && px(1160) < 20, 'black / white art / black bands');
   fs.rmSync(d, { recursive: true, force: true });
 });
 test('AAC audio is stream-copied (never re-encoded) when asked; other audio is still encoded to AAC 48 kHz', () => {
