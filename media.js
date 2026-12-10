@@ -270,9 +270,9 @@
   //  9:16: 72 px, right margin 120 px clears the TikTok / Reels action rail, the block ends above the bottom 20% (app UI);
   //  4:5: 64 px; 1:1: 60 px (the whole 360 px of black is used: art moves up so the caption block gets 2 lines + label).
   const CAPTION_SPECS = {
-    '9x16': { size: 72, label: 40, left: 60, right: 120, gap: 40, lines: 2, safeBottom: 0.80, safeTop: 0.07, optical: 0.02, minScale: 0.72 },
-    '4x5': { size: 64, label: 36, left: 60, right: 60, gap: 36, lines: 2, safeBottom: 0.94, safeTop: 0.04, optical: 0, minScale: 0.72 },
-    '1x1': { size: 60, label: 34, left: 60, right: 60, gap: 28, lines: 2, safeBottom: 0.94, safeTop: 0.04, optical: 0, minScale: 0.72 }
+    '9x16': { size: 72, label: 44, left: 60, right: 120, gap: 40, lines: 2, safeBottom: 0.80, safeTop: 0.07, optical: 0.02, minScale: 0.72 },
+    '4x5': { size: 64, label: 40, left: 60, right: 60, gap: 36, lines: 2, safeBottom: 0.94, safeTop: 0.04, optical: 0, minScale: 0.72 },
+    '1x1': { size: 60, label: 36, left: 60, right: 60, gap: 28, lines: 2, safeBottom: 0.94, safeTop: 0.04, optical: 0, minScale: 0.72 }
   };
   function specKey(f) { const r = f.h / f.w; return r > 1.5 ? '9x16' : r > 1.1 ? '4x5' : '1x1'; }
   function captionBlockHeight(sp) { return Math.round(sp.label * 1.25) + sp.lines * Math.round(sp.size * 1.2); }
@@ -401,19 +401,19 @@
       fps: fps ? Number(fps[1]) : 0, acodec: a ? a[1].toLowerCase() : '', sampleRate: a ? Number(a[2]) : 0 };
   }
 
-  // ---------- ASS caption style (port of tools/srt_to_ass.py, 1080×1920: 72 px bold, block starts at y=1190 under the art, right margin 120 for the app rail) ----------
+  // ---------- ASS caption style (port of tools/srt_to_ass.py, 1080×1920: 72 px bold, block starts at y=1188 under the art, right margin 120 for the app rail) ----------
   function assTime(sec) { const s = stamp(sec, '.'); return String(Number(s.slice(0, 2))) + s.slice(2, 8) + '.' + s.slice(9, 11); }
   function toASS(cues, goldSpeaker, opts) {
     const hdr = ['[Script Info]', 'ScriptType: v4.00+', 'PlayResX: 1080', 'PlayResY: 1920', 'WrapStyle: 2', 'ScaledBorderAndShadow: yes', '',
       '[V4+ Styles]',
       'Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding',
-      'Style: Chappy,Inter,72,&H0037AFD4,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,6,1,8,60,120,1190,1',
-      'Style: Other,Inter,72,&H00F2F2F2,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,6,1,8,60,120,1190,1', '',
+      'Style: Chappy,Inter,72,&H0037AFD4,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,6,1,8,60,120,1188,1',
+      'Style: Other,Inter,72,&H00F2F2F2,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,6,1,8,60,120,1188,1', '',
       '[Events]', 'Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text'];
     const ev = cues.filter(c => isFinite(c.start)).map(c => {
       const style = speakerColour(c.speaker, goldSpeaker) === SPEAKER_GOLD ? 'Chappy' : 'Other';
       const body = (opts && opts.mask ? maskProfanity(c.text) : c.text).split('\n').join('\\N');
-      const txt = (c.speaker ? '{\\fs40\\b1}' + c.speaker + '{\\fs72\\b1}\\N' : '') + body;
+      const txt = (c.speaker ? '{\\fs44\\b1}' + c.speaker + '{\\fs72\\b1}\\N' : '') + body;
       return 'Dialogue: 0,' + assTime(c.start) + ',' + assTime(c.end) + ',' + style + ',,0,0,0,,' + txt;
     });
     return hdr.concat(ev).join('\n') + '\n';

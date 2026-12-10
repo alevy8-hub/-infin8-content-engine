@@ -1093,7 +1093,7 @@
     renderCampaign();
   }
   updateMediaPanel();
-  window.Infin8Studio = { showStep, fillCampaign, state, prepareMedia, transcribe, renderDistribute, loadFFmpeg, addFiles };
+  window.Infin8Studio = { drawCaption, showStep, fillCampaign, state, prepareMedia, transcribe, renderDistribute, loadFFmpeg, addFiles };
   const first = (location.hash || '').replace('#', '');
   showStep(STEPS.includes(first) ? first : 'upload');
 })();

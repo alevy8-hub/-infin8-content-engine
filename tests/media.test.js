@@ -48,8 +48,8 @@ test('clean language: finds “damn” at 0:02.7 and masks it without touching o
 });
 test('no-crop letterbox (v0.8): full width, art + caption block centred as one group on #000', () => {
   const v = M.fitRect(1620, 1080, '9x16');
-  assert.deepStrictEqual([v.w, v.h, v.x, v.y], [1080, 720, 0, 430]);
-  const f = M.fitRect(1620, 1080, '4x5'); assert.deepStrictEqual([f.w, f.h, f.x, f.y], [1080, 720, 0, 198]);
+  assert.deepStrictEqual([v.w, v.h, v.x, v.y], [1080, 720, 0, 428]);
+  const f = M.fitRect(1620, 1080, '4x5'); assert.deepStrictEqual([f.w, f.h, f.x, f.y], [1080, 720, 0, 196]);
   const s = M.fitRect(1620, 1080, '1x1'); assert.deepStrictEqual([s.w, s.h, s.x, s.y], [1080, 720, 0, 72]);
   const tall = M.fitRect(1080, 2400, '9x16'); assert.ok(tall.h === 1920 && tall.w <= 1080 && tall.y === 0 && !tall.caption, 'taller art is fit to height, centred, captions fall back');
   const sq = M.fitRect(3000, 3000, '4x5'); assert.deepStrictEqual([sq.w, sq.h], [1080, 1080]);
@@ -82,7 +82,7 @@ test('caption fit: wraps to 2 lines max by shrinking (never below 72%), never wi
 });
 test('ffmpeg args keep the encode intent: H.264 High, yuv420p, AAC 48 kHz, +faststart, original audio mapped, black pad', () => {
   const a = M.exportArgs({ input: 'in.mov', output: 'o.mp4', rect: M.fitRect(1620, 1080, '9x16'), fps: 24 }).join(' ');
-  ['-c:v libx264', '-profile:v high', '-pix_fmt yuv420p', '-c:a aac', '-ar 48000', '-movflags +faststart', '-map 0:a?', 'pad=1080:1920:0:430:color=black', 'scale=1080:720'].forEach(x => assert.ok(a.includes(x), x));
+  ['-c:v libx264', '-profile:v high', '-pix_fmt yuv420p', '-c:a aac', '-ar 48000', '-movflags +faststart', '-map 0:a?', 'pad=1080:1920:0:428:color=black', 'scale=1080:720'].forEach(x => assert.ok(a.includes(x), x));
   assert.ok(!/crop/.test(a));
   const cap = M.exportArgs({ input: 'in.mov', output: 'o.mp4', rect: M.fitRect(1620, 1080, '9x16'), captions: 'caps.txt' }).join(' ');
   assert.ok(cap.includes('-f concat -safe 0 -i caps.txt') && cap.includes('overlay=0:0'));
@@ -118,7 +118,7 @@ test('.ics: America/Chicago VTIMEZONE, wall-clock CT times, escaping, 10-minute 
   assert.strictEqual(M.prettyWhen('2026-12-10T19:00'), 'Thu, Dec 10, 7:00 PM CT');
   assert.strictEqual(M.todayIn('America/Chicago', new Date('2026-12-10T03:00:00Z')), '2026-12-09');
 });
-test('real ffmpeg (if installed): the exact args make a 1080×1920 H.264/AAC 48 kHz file with art at y=430 (centred group) and no crop', () => {
+test('real ffmpeg (if installed): the exact args make a 1080×1920 H.264/AAC 48 kHz file with art at y=428 (centred group) and no crop', () => {
   try { execFileSync('ffmpeg', ['-version']); } catch (e) { console.log('    (ffmpeg not installed — skipped)'); return; }
   const d = fs.mkdtempSync('/tmp/in8-media-');
   execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=white:s=1620x1080:d=1', '-f', 'lavfi', '-i', 'sine=f=440:d=1', '-shortest', '-c:v', 'libx264', '-c:a', 'aac', path.join(d, 'in.mp4')]);
