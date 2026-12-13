@@ -450,7 +450,8 @@
       'RULES',
       '- Read the whole transcript and notes first. Find the moment that makes someone stop scrolling.',
       '- Every quote must be word-for-word from the transcript. Never invent facts, numbers, places, people, offers, dates or links.',
-      '- Each platform gets a DIFFERENT idea and a different opening line. No two posts may start alike or be shortened copies of each other.',
+      '- When you use spoken lines, keep them in order; mark any skipped words with …',
+      '- Each platform gets a DIFFERENT idea drawn from the transcript, fitted to that platform’s audience, and a different opening line. No two posts may start alike or be shortened copies of each other.',
       '- Brand words are case-sensitive: DJ ALEVY8, iNFiN8, Becoming iNFiN8, iNFiN8 VERSE, iNFiN8 CiRCLE, LiFT, LiFE. Spell them exactly.',
       '- Pick the funniest PUNCHLINE, not the setup: the most specific, escalating, personality-driven line (lists of three, absurd concrete details, an AI talking straight to its human). Never quote a flagged or uncertain line (anything in [brackets] or marked with ?).',
       '- No hype words, no engagement bait (“comment below”, “smash like”), no fake urgency. Calm, confident, human.',
@@ -468,7 +469,7 @@
       '- FACEBOOK_PERSONAL: one or two casual lines for DJ’s personal profile, with the link.',
       '',
       'TITLE / SHOW: ' + (a.title || '(none given)'),
-      'CREATOR HOOK / PROMPT (the exact words the creator started the clip with — build the posts around it, quote it masked, do not rewrite it): ' + (a.hook || '(none given)'),
+      'CREATOR HOOK / PROMPT (the exact words the creator started the clip with — quote it masked, word for word, in at most 2–3 posts, best on X and one other; every other post opens with its own idea drawn from the transcript, fitted to that platform’s audience; no two posts start alike): ' + (a.hook || '(none given)'),
       'LINK: ' + link,
       'SPEAKERS: ' + (a.speakers.map(s => s.name + (s.name !== s.label ? ' (captions say “' + s.label + '”)' : '')).join(', ') || '(not labelled)'),
       'NAMES / PLACES IN THE CLIP: ' + (a.places.join(', ') || '(none detected)'),
@@ -486,15 +487,22 @@
   }
   const CAMPAIGN_HEADER = /={2,4}\s*(X_REPLY|INSTAGRAM|TIKTOK|YOUTUBE_TITLE|YOUTUBE_DESCRIPTION|LINKEDIN|FACEBOOK_PAGE|FACEBOOK_PERSONAL)\s*={2,4}/i;
   function looksLikeCampaignResponse(text) { return CAMPAIGN_HEADER.test(String(text || '')); }
+  // zero-width and invisible characters (U+200B–U+200D, U+2060, U+FEFF) never reach a post
+  const INVISIBLE = /[\u200B-\u200D\u2060\uFEFF]/g;
+  const SECTION_ALIASES = { YOUTUBE_DESC: 'youtube_desc', TWITTER: 'x_post', X_POST: 'x_post', FB_PAGE: 'fb_page', FB_PERSONAL: 'fb_personal', REELS: 'instagram' };
+  const markerName = n => n.trim().toUpperCase().replace(/\s+/g, '_');
   function parseCampaignResponse(raw) {
-    const s = String(raw || '').replace(/\r\n?/g, '\n').replace(/^\x60\x60\x60[a-z]*[ \t]*$/gim, '');
+    const byName = {}; Object.keys(SECTION).forEach(k => { byName[SECTION[k]] = k; });
+    Object.assign(byName, SECTION_ALIASES);
+    // newline-tolerant: a ===MARKER=== (aliases and ===END=== included) that runs inline with text is put on its own line first
+    const s = String(raw || '').replace(INVISIBLE, '').replace(/\r\n?/g, '\n').replace(/^\x60\x60\x60[a-z]*[ \t]*$/gim, '')
+      .replace(/[ \t]*(?:#{1,3}[ \t]*)?(?:\*{1,3})?[ \t]*={2,4}[ \t]*([A-Za-z][A-Za-z_ ]{0,29}?)[ \t]*={2,4}[ \t]*(?:\*{1,3})?[ \t]*/g,
+        (m, name) => (byName[markerName(name)] || markerName(name) === 'END') ? '\n' + m.trim() + '\n' : m);
     const rx = /^[ \t]*(?:#{1,3}[ \t]*)?(?:\*{1,3})?[ \t]*={2,4}[ \t]*([A-Za-z_ ]{1,30})[ \t]*={2,4}[ \t]*(?:\*{1,3})?[ \t]*$/gm;
     const marks = [];
     let m;
-    while ((m = rx.exec(s))) marks.push({ name: m[1].trim().toUpperCase().replace(/\s+/g, '_'), at: m.index, after: m.index + m[0].length });
+    while ((m = rx.exec(s))) marks.push({ name: markerName(m[1]), at: m.index, after: m.index + m[0].length });
     const fields = {};
-    const byName = {}; Object.keys(SECTION).forEach(k => { byName[SECTION[k]] = k; });
-    Object.assign(byName, { YOUTUBE_DESC: 'youtube_desc', TWITTER: 'x_post', X_POST: 'x_post', FB_PAGE: 'fb_page', FB_PERSONAL: 'fb_personal', REELS: 'instagram' });
     marks.forEach((mk, i) => {
       const k = byName[mk.name];
       if (!k) return;
@@ -504,6 +512,34 @@
     });
     const missing = FIELD_IDS.filter(k => !fields[k]);
     return { fields, missing };
+  }
+  /** Sentences in a post that copy transcript sentences: flags a joined run that skips spoken lines without … or puts them out of order. Never blocks — it only adds a review note. */
+  function spokenRunNotes(text, a) {
+    const out = [];
+    const strip = t => keyOf(Media.maskProfanity(t).replace(/\*/g, ''));
+    const tk = (a.sentences || []).map(x => strip(x.text));
+    const find = key => {
+      // a whole spoken sentence (4+ words), or 8+ words lifted from inside one; short phrases are the writer's own
+      const n = words(key).length;
+      if (n < 4) return -1;
+      const i = tk.indexOf(key);
+      return i >= 0 || n < 8 ? i : tk.findIndex(t => (' ' + t + ' ').includes(' ' + key + ' '));
+    };
+    String(text || '').split('\n').forEach(line => {
+      const flat = collapse(line);
+      let prev = null, pos = 0;
+      splitSentences(flat).forEach(p => {
+        const at = Math.max(flat.indexOf(p, pos), pos);
+        const idx = find(strip(p));
+        if (idx >= 0 && prev && prev.idx >= 0) {
+          const marked = /…|\.\.\./.test(flat.slice(prev.end, at)) || /(?:…|\.\.\.)["”’)]*$/.test(prev.text) || /^["“]?\s*(?:…|\.\.\.)/.test(p);
+          if (!marked && idx > prev.idx + 1) out.push('Check the spoken lines — they skip “' + collapse(a.sentences.slice(prev.idx + 1, idx).map(x => x.text).join(' ')).slice(0, 80) + '” without … (keep spoken lines in order; mark skipped words with …)');
+          else if (idx < prev.idx) out.push('Check the spoken lines — they are out of order: “' + p.slice(0, 60) + '”');
+        }
+        prev = { idx, end: at + p.length, text: p }; pos = at + p.length;
+      });
+    });
+    return out;
   }
   function applyCampaignResponse(raw, input) {
     const a = understand(input || {});
@@ -521,6 +557,8 @@
         const innerMasked = keyOf(qt.replace(/^[“"]|[”"]$/g, '').replace(/\*/g, ''));
         if (inner && heardRaw && !heardRaw.includes(inner) && !heard.includes(innerMasked)) notes[k].push('Check this quote — it isn’t word-for-word in the transcript: ' + qt.slice(0, 60));
       });
+      // spoken lines copied without quotation marks are checked too: kept in order, skipped words marked with …
+      spokenRunNotes(unmasked[k], a).forEach(n => { if (!notes[k].includes(n)) notes[k].push(n); });
     });
     return { fields, notes, checks: checkAll(fields, a, notes), missing: p.missing, analysis: a };
   }
@@ -533,5 +571,5 @@
   }
 
   return { PLATFORMS, FIELDS, FIELD_IDS, SECTION, understand, generateCampaign, validateField, checkAll, overlap, buildCampaignBrief,
-    looksLikeCampaignResponse, parseCampaignResponse, applyCampaignResponse, suggestSchedule, hashtagsFor, tagify, splitSentences, lineScore, isFlagged };
+    looksLikeCampaignResponse, parseCampaignResponse, applyCampaignResponse, spokenRunNotes, suggestSchedule, hashtagsFor, tagify, splitSentences, lineScore, isFlagged };
 });

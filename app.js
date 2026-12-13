@@ -390,12 +390,16 @@ briefBtn.addEventListener('click', async () => {
 // UPLOAD → REVIEW → DISTRIBUTE steps live in studio.js (loaded after this file)
 function goStep(step) { if (window.Infin8Studio) window.Infin8Studio.showStep(step); }
 
+const NOTHING_FILLED = 'Nothing was filled — no post sections were found in that reply. Paste Grok’s full reply, including every ===X=== … ===END=== section, then tap FILL CARDS.';
 function fillFromPaste(raw) {
   const text = source.value.trim();
   const reply = String(raw || aiResponse.value || '').trim();
   // A reply to the clip brief (COPY AI BRIEF · CLIP) fills the multimedia campaign instead of the 8 text cards.
   if (reply && window.Infin8Studio && window.Infin8Campaign && Infin8Campaign.looksLikeCampaignResponse(reply)) {
-    return window.Infin8Studio.fillCampaign(reply);
+    if (window.Infin8Studio.fillCampaign(reply)) return true;
+    showNotice(NOTHING_FILLED, '', null, 15000);
+    aiResponse.focus();
+    return false;
   }
   if (!text) {
     source.focus();

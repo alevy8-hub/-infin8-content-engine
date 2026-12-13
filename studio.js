@@ -297,6 +297,8 @@
     const input = campaignInput();
     if (!state.cues.length) input.cues = M.cuesFromPlain($('source').value);
     const r = C.applyCampaignResponse(reply, input);
+    // recognised as a clip reply but nothing parsed: keep what is on the page and say so (app.js shows the message)
+    if (r.missing.length === C.FIELD_IDS.length) return false;
     state.campaign = { fields: r.fields, checks: r.checks, notes: r.notes, origin: 'ai', edited: {} };
     state.analysis = r.analysis;
     save();

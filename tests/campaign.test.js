@@ -202,4 +202,44 @@ test('AI brief carries the hook and the punchline rule; the page has the optiona
   const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8'), js = fs.readFileSync(path.join(__dirname, '..', 'studio.js'), 'utf8');
   assert.ok(/id="mmHook"/.test(html) && /hook: \$\('mmHook'\)\.value/.test(js) && /saved\.hook/.test(js));
 });
+// ---------- V1 fixes (Grok AI-brief test, Dec 13 2026) ----------
+const LSRT_FIXED = M.parseCaptions(fs.readFileSync(path.join(__dirname, 'samples', 'clip46-launderer-X-original.srt'), 'utf8').replace('[launderer?]', 'laundry'));
+const LFIX = Object.assign({ hook: 'Permission to roast my ass' }, LIN, { cues: LSRT_FIXED });
+const GROK_INLINE = fs.readFileSync(path.join(__dirname, 'samples', 'ai-fixtures', 'launderer.grok-inline.txt'), 'utf8');
+test('V1 fix 1+3: Grok’s real reply with ===MARKERS=== inline parses 9/9 (aliases too) and invisible characters are stripped', () => {
+  assert.ok(/\u200B/.test(GROK_INLINE) && /side quests\. ===END=== ===X_REPLY===/.test(GROK_INLINE), 'fixture is the raw paste');
+  const g = C.applyCampaignResponse(GROK_INLINE, LFIX);
+  assert.deepStrictEqual(g.missing, []);
+  C.FIELD_IDS.forEach(k => assert.ok(g.fields[k] && !/[\u200B-\u200D\u2060\uFEFF]/.test(g.fields[k]) && !/===/.test(g.fields[k]), k + ': ' + g.fields[k]));
+  assert.ok(g.fields.x_post.startsWith('Permission to roast my a**.\nCaptain'));
+  assert.ok(g.fields.instagram.endsWith('#Comedy') && g.fields.fb_personal.endsWith('1evZXpmPXJrRAX'));
+  const al = C.parseCampaignResponse('**===TWITTER===** Hi there. ===END=== ===FB_PAGE=== Page \u2060post. ===END=== ### ===YOUTUBE_DESC=== Desc\uFEFF ===END=== ===REELS=== Reel\u200C ===END=== ===FB_PERSONAL=== Me\u200D ===END===');
+  assert.deepStrictEqual(al.fields, { x_post: 'Hi there.', fb_page: 'Page post.', youtube_desc: 'Desc', instagram: 'Reel', fb_personal: 'Me' });
+  assert.strictEqual(C.parseCampaignResponse('Score was 2 == 2 and x ==== y ===NOTASECTION=== stays').fields.x_post, undefined);
+});
+test('V1 fix 5: spoken lines copied without quotation marks are checked — a skipped sentence without … needs review (not blocked); in order or with … passes', () => {
+  const g = C.applyCampaignResponse(GROK_INLINE, LFIX);
+  assert.ok(!g.checks.x_post.ok && g.checks.x_post.issues.some(i => /skip “And then the water quit in protest\.” without …/.test(i)), g.checks.x_post.issues.join('|'));
+  C.FIELD_IDS.filter(k => k !== 'x_post').forEach(k => assert.ok(g.checks[k].ok, k + ': ' + g.checks[k].issues.join(' | ')));
+  const wrap = x => '===X===\n' + x + '\n===END===';
+  const base = 'Captain, the fucking laundry. You went to do laundry and somehow founded a media company, declared war on a coconut, attempted to get your XO laid and launched a live broadcast.';
+  assert.ok(C.applyCampaignResponse(wrap(base + ' … Even the plumbing has had enough of your side quests.'), LFIX).checks.x_post.ok, 'ellipsis marks the skip');
+  assert.ok(C.applyCampaignResponse(wrap(base + ' And then the water quit in protest. Even the plumbing has had enough of your side quests.'), LFIX).checks.x_post.ok, 'in order');
+  const rev = C.applyCampaignResponse(wrap('Even the plumbing has had enough of your side quests. ' + base), LFIX);
+  assert.ok(rev.checks.x_post.issues.some(i => /out of order/.test(i)));
+  assert.ok(C.spokenRunNotes('My own words about the laundry. Even the plumbing has had enough of your side quests.', rev.analysis).length === 0, 'own words are not quotes');
+});
+test('V1 fix 4+5: the clip brief limits the creator hook to 2–3 posts, asks for platform-fitted openings, and keeps spoken lines in order', () => {
+  const b = C.buildCampaignBrief(LFIX);
+  assert.ok(b.includes('quote it masked, word for word, in at most 2–3 posts, best on X and one other; every other post opens with its own idea drawn from the transcript, fitted to that platform’s audience; no two posts start alike'));
+  assert.ok(b.includes('When you use spoken lines, keep them in order; mark any skipped words with …'));
+  assert.ok(!/build the posts around it/.test(b) && b.includes('Permission to roast my ass'));
+});
+test('V1 fix 2: a recognised reply with 0 fields keeps the page as is and shows a clear “nothing was filled” message', () => {
+  const junk = C.applyCampaignResponse('Sure! ===INSTAGRAM=== ===END=== ===LINKEDIN===', LFIX);
+  assert.ok(C.looksLikeCampaignResponse('Sure! ===INSTAGRAM=== ===END=== ===LINKEDIN===') && junk.missing.length === C.FIELD_IDS.length);
+  const studio = fs.readFileSync(path.join(__dirname, '..', 'studio.js'), 'utf8'), app = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+  assert.ok(/if \(r\.missing\.length === C\.FIELD_IDS\.length\) return false;\s*\n\s*state\.campaign =/.test(studio));
+  assert.ok(/Nothing was filled/.test(app) && /if \(window\.Infin8Studio\.fillCampaign\(reply\)\) return true;\s*\n\s*showNotice\(NOTHING_FILLED/.test(app));
+});
 console.log('campaign tests passed (' + passed + ')');
