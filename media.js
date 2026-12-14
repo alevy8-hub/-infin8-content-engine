@@ -104,6 +104,19 @@
     cues.sort((a, b) => a.start - b.start);
     return cues;
   }
+  /** Content check that ignores the file name and MIME type (iOS often reports '' or application/octet-stream): 'vtt' (starts with WEBVTT), 'srt' (has a "00:00:01,000 --> 00:00:03,000" line) or ''. */
+  function sniffCaptions(raw) {
+    const t = normaliseNewlines(raw);
+    if (/^WEBVTT(?:[ \t\n]|$)/.test(t)) return 'vtt';
+    return looksLikeCaptions(t) ? 'srt' : '';
+  }
+  /** Final kind for an upload once its text is known (text only needed for 'subtitle' and 'unknown'): a real caption file becomes 'subtitle'; 'bad-captions' = named/typed like captions but isn't; 'unsupported' = unknown and not captions. */
+  function resolveKind(file, text) {
+    const k = classify(file);
+    if (k !== 'subtitle' && k !== 'unknown') return k;
+    if (sniffCaptions(text)) return 'subtitle';
+    return k === 'subtitle' ? 'bad-captions' : 'unsupported';
+  }
   function looksLikeCaptions(raw) { return ARROW.test(normaliseNewlines(raw).split('\n').find(l => ARROW.test(l)) || ''); }
   function cueBody(c, opts) {
     const text = opts && (opts.mask || opts.clean) ? maskProfanity(c.text) : c.text;
@@ -480,7 +493,7 @@
 
   function safeName(s) { return String(s || 'infin8').toLowerCase().replace(/\.[a-z0-9]+$/i, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'infin8'; }
 
-  return { EXT, extOf, classify, humanSize, LIMITS, parseTime, stamp, clock, parseCaptions, looksLikeCaptions, toSRT, toVTT, cuesFromPlain,
+  return { EXT, extOf, classify, humanSize, LIMITS, parseTime, stamp, clock, parseCaptions, looksLikeCaptions, sniffCaptions, resolveKind, toSRT, toVTT, cuesFromPlain,
     wordsFromAsr, cuesFromWords, cuesFromSegments, looksLooped, hasOwnCaptionsHint,
     speakersOf, displayName, applyNames, transcriptText, PROFANITY, findProfanity, maskProfanity, profanityInCues, BG, FORMATS, CAPTION_SPECS, fitRect, captionBand, wrapText, fitCaption,
     SPEAKER_GOLD, SPEAKER_WHITE, speakerColour, ENCODE, ENCODE_DESKTOP, layoutFilter, exportArgs, coverArgs, captionConcat, probeFromLog, toASS,

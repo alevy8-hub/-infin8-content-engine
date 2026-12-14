@@ -111,11 +111,21 @@
     if (!files.length) return;
     const msgs = [];
     for (const file of files) {
-      const kind = M.classify(file);
+      let kind = M.classify(file);
       if (file.size > M.LIMITS.maxBytes && (kind === 'video' || kind === 'audio')) msgs.push(file.name + ' is ' + M.humanSize(file.size) + ' — too big to convert in a browser tab. Keep it for download, and use tools/make_exports.sh on a computer for the platform files.');
       else if (file.size > M.LIMITS.warnBytes) msgs.push(file.name + ' is ' + M.humanSize(file.size) + ' — converting it in the browser may be slow or run out of memory.');
+      // iOS gives .srt/.vtt no file type (empty or application/octet-stream), so the picker accepts any file and the content is checked here
+      let capText = '';
+      if ((kind === 'subtitle' || kind === 'unknown') && file.size <= 5 * 1024 * 1024) { try { capText = await file.text(); } catch (e) { capText = ''; } }
+      kind = M.resolveKind(file, capText);
+      if (kind === 'bad-captions' || kind === 'unsupported') {
+        msgs.push(kind === 'bad-captions'
+          ? file.name + ' doesn’t look like captions (no timestamp lines like 00:00:01,000 --> 00:00:03,000, and it doesn’t start with WEBVTT), so it was skipped.'
+          : file.name + ' isn’t a file this app can use, so it was skipped. Add a video, audio, image, text, or .srt/.vtt captions.');
+        continue;
+      }
       if (kind === 'subtitle') {
-        const text = await file.text();
+        const text = capText;
         $('mmCaptions').value = text;
         onCaptionsChanged();
         msgs.push('Captions loaded from ' + file.name + '.');
@@ -132,7 +142,7 @@
       if (kind === 'video' && M.hasOwnCaptionsHint(file.name)) setHasOwnCaptions(true);
       if (kind === 'unknown') a.note = 'Not a media type this app reads — kept for download only.';
     }
-    dropSay(msgs.join(' '), msgs.some(m => /too big|slow/.test(m)));
+    dropSay(msgs.join(' '), msgs.some(m => /too big|slow|skipped/.test(m)));
     renderAssets();
     updateMediaPanel();
   }
